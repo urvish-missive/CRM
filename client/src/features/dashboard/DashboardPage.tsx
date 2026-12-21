@@ -2,10 +2,10 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { AlertTriangle, Linkedin, Mail, MessageSquareReply, Plus, Send, Table2, Upload, Users } from 'lucide-react';
-import { Avatar, PageHeader, PageLoader, StatCard } from '@/components/ui';
+import { Avatar, PageHeader, PageLoader, StatCard, lifecycleSelectClass } from '@/components/ui';
 import { OwnerFilter } from '@/components/pickers';
 import { usePermissions } from '@/hooks/usePermissions';
-import { cn, formatNumber, formatPercent, getErrorMessage, lifecycleLabels } from '@/lib/utils';
+import { cn, formatNumber, formatPercent, getErrorMessage, lifecycleHelp, lifecycleLabels } from '@/lib/utils';
 import type { LifecycleStage, Period } from '@/types';
 import { useGetDashboardQuery } from './dashboardApi';
 
@@ -17,7 +17,13 @@ const GRID = '#e2e8f0';
 const AXIS = '#64748b';
 
 const periodLabels: Record<Period, string> = { month: 'This month', quarter: 'This quarter', year: 'This year' };
-const lifecycleOrder = Object.keys(lifecycleLabels) as LifecycleStage[];
+/** The 15 stages, grouped by where the lead is in the sale. */
+const stageGroups: { title: string; stages: LifecycleStage[] }[] = [
+  { title: 'New', stages: ['NEW_LEAD', 'NOT_CONTACTED'] },
+  { title: 'In outreach', stages: ['CONTACTED', 'FOLLOW_UP_PENDING', 'RESPONDED', 'NO_RESPONSE'] },
+  { title: 'In discussion', stages: ['INTERESTED', 'MEETING_SCHEDULED', 'PROPOSAL_SENT', 'NEGOTIATION', 'ON_HOLD'] },
+  { title: 'Closed', stages: ['CONVERTED_WON', 'NOT_INTERESTED', 'LOST_NOT_CONVERTED', 'DISQUALIFIED'] },
+];
 
 const weekLabel = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 const ratio = (part: number, whole: number) => (whole ? part / whole : null);
@@ -38,8 +44,12 @@ export default function DashboardPage() {
   const { clients, email, linkedin } = data;
   const when = periodLabels[period].toLowerCase();
   const weeks = data.weeks.map((w) => ({ ...w, label: weekLabel(w.week) }));
-  const stages = lifecycleOrder.map((stage) => ({ stage, count: clients.byLifecycle.find((r) => r.stage === stage)?.count ?? 0 }));
-  const maxStage = Math.max(1, ...stages.map((s) => s.count));
+  const stageCount = (stage: LifecycleStage) => clients.byLifecycle.find((r) => r.stage === stage)?.count ?? 0;
+  const groups = stageGroups.map((g) => {
+    const stages = g.stages.map((stage) => ({ stage, count: stageCount(stage) }));
+    return { title: g.title, stages, total: stages.reduce((sum, x) => sum + x.count, 0) };
+  });
+  const stageTotal = groups.reduce((sum, g) => sum + g.total, 0);
   const maxSource = Math.max(1, ...clients.bySource.map((s) => s.count));
   const liTotal = linkedin.notContacted + linkedin.requested + linkedin.connected;
 
@@ -128,6 +138,46 @@ export default function DashboardPage() {
         </div>
       )}
 
+      <section className="card mt-6 p-5">
+        <h2 className="text-sm font-semibold text-slate-900">Clients by stage</h2>
+        <p className="mb-5 text-xs text-slate-500">Where your contacts are now. Click a stage to see them.</p>
+        <div className="grid gap-x-8 gap-y-6 sm:grid-cols-2 xl:grid-cols-4">
+          {groups.map((g) => (
+            <div key={g.title}>
+              <div className="flex items-baseline justify-between gap-2">
+                <h3 className="text-sm font-medium text-slate-600">{g.title}</h3>
+                <span className="text-xs text-slate-500">{formatPercent(ratio(g.total, stageTotal))}</span>
+              </div>
+              <p className="text-2xl font-semibold text-slate-900">{formatNumber(g.total)}</p>
+              <div className="mb-2 mt-2 h-1.5 rounded-full bg-slate-100">
+                <div className="h-1.5 rounded-full" style={{ width: `${g.total ? Math.max(2, (g.total / stageTotal) * 100) : 0}%`, background: BAR }} />
+              </div>
+              <ul className="-mx-2">
+                {g.stages.map((s) => (
+                  <li key={s.stage}>
+                    <Link
+                      to={`/contacts?lifecycle=${s.stage}`}
+                      title={lifecycleHelp[s.stage]}
+                      className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                    >
+                      <span className={cn('truncate', s.count > 0 && 'font-medium text-slate-900')}>{lifecycleLabels[s.stage]}</span>
+                      <span
+                        className={cn(
+                          'min-w-[2rem] rounded-full border px-2 text-center text-xs font-medium leading-5',
+                          s.count > 0 ? lifecycleSelectClass[s.stage] : 'border-transparent text-slate-500',
+                        )}
+                      >
+                        {formatNumber(s.count)}
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      </section>
+
       <div className="mt-6 grid gap-6 xl:grid-cols-5">
         <section className="card p-5 xl:col-span-3">
           <div className="mb-4 flex items-start justify-between gap-3">
@@ -182,48 +232,6 @@ export default function DashboardPage() {
         </section>
 
         <section className="card p-5 xl:col-span-2">
-          <h2 className="text-sm font-semibold text-slate-900">Clients by stage</h2>
-          <p className="mb-4 text-xs text-slate-500">Where your contacts are, from new lead to won or lost.</p>
-          <ul className="space-y-3">
-            {stages.map((s) => (
-              <li key={s.stage} title={`${lifecycleLabels[s.stage]}: ${s.count}`}>
-                <Link to={`/contacts?lifecycle=${s.stage}`} className="group block">
-                  <div className="mb-1 flex items-baseline justify-between gap-2 text-sm">
-                    <span className="font-medium text-slate-700 group-hover:text-brand-700">{lifecycleLabels[s.stage]}</span>
-                    <span className="text-slate-600">{formatNumber(s.count)}</span>
-                  </div>
-                  <div className="h-2.5 rounded-full bg-slate-100">
-                    <div className="h-2.5 rounded-full" style={{ width: `${Math.max(s.count ? 2 : 0, (s.count / maxStage) * 100)}%`, background: BAR }} />
-                  </div>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-      </div>
-
-      <div className="mt-6 grid gap-6 xl:grid-cols-3">
-        <section className="card p-5">
-          <h2 className="text-sm font-semibold text-slate-900">LinkedIn connections</h2>
-          <p className="mb-4 text-xs text-slate-500">Contacts with a LinkedIn profile ({formatNumber(liTotal)}).</p>
-          <dl className="grid grid-cols-3 gap-3 text-center">
-            {[
-              ['Not contacted', linkedin.notContacted],
-              ['Request sent', linkedin.requested],
-              ['Connected', linkedin.connected],
-            ].map(([label, n]) => (
-              <div key={label as string} className="rounded-lg bg-slate-50 px-2 py-3">
-                <dd className="text-xl font-semibold text-slate-900">{formatNumber(n as number)}</dd>
-                <dt className="text-xs text-slate-500">{label}</dt>
-              </div>
-            ))}
-          </dl>
-          <p className="mt-3 text-xs text-slate-500">
-            {formatPercent(ratio(linkedin.connected, linkedin.requested + linkedin.connected))} of requests accepted
-          </p>
-        </section>
-
-        <section className="card p-5">
           <h2 className="text-sm font-semibold text-slate-900">Running campaigns</h2>
           <p className="mb-4 text-xs text-slate-500">Sent and replies so far.</p>
           {data.campaigns.length ? (
@@ -244,6 +252,28 @@ export default function DashboardPage() {
               No campaigns running. <Link to="/email" className="text-brand-700 hover:underline">Start one</Link>
             </p>
           )}
+        </section>
+      </div>
+
+      <div className="mt-6 grid gap-6 lg:grid-cols-2">
+        <section className="card p-5">
+          <h2 className="text-sm font-semibold text-slate-900">LinkedIn connections</h2>
+          <p className="mb-4 text-xs text-slate-500">Contacts with a LinkedIn profile ({formatNumber(liTotal)}).</p>
+          <dl className="grid grid-cols-3 gap-3 text-center">
+            {[
+              ['Not contacted', linkedin.notContacted],
+              ['Request sent', linkedin.requested],
+              ['Connected', linkedin.connected],
+            ].map(([label, n]) => (
+              <div key={label as string} className="rounded-lg bg-slate-50 px-2 py-3">
+                <dd className="text-xl font-semibold text-slate-900">{formatNumber(n as number)}</dd>
+                <dt className="text-xs text-slate-500">{label}</dt>
+              </div>
+            ))}
+          </dl>
+          <p className="mt-3 text-xs text-slate-500">
+            {formatPercent(ratio(linkedin.connected, linkedin.requested + linkedin.connected))} of requests accepted
+          </p>
         </section>
 
         <section className="card p-5">
