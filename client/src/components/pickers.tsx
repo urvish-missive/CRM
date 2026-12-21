@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronDown, X } from 'lucide-react';
 import { useDebounce } from '@/hooks/useDebounce';
 import { cn, personName, roleLabels } from '@/lib/utils';
@@ -37,11 +38,40 @@ export function SearchSelect({
   const [text, setText] = useState('');
   const [active, setActive] = useState(0);
   const ref = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const [place, setPlace] = useState<React.CSSProperties | null>(null);
+
+  // The list floats above the page (not inside the field) so windows and scrolling panels can't cut it off.
+  // It opens downwards, or upwards when there is more room above.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const update = () => {
+      const box = ref.current?.getBoundingClientRect();
+      if (!box) return;
+      const below = window.innerHeight - box.bottom - 12;
+      const above = box.top - 12;
+      const up = below < 200 && above > below;
+      setPlace({
+        left: box.left,
+        width: box.width,
+        maxHeight: Math.min(256, up ? above : below),
+        ...(up ? { bottom: window.innerHeight - box.top + 4 } : { top: box.bottom + 4 }),
+      });
+    };
+    update();
+    window.addEventListener('scroll', update, true);
+    window.addEventListener('resize', update);
+    return () => {
+      window.removeEventListener('scroll', update, true);
+      window.removeEventListener('resize', update);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+      const t = e.target as Node;
+      if (!ref.current?.contains(t) && !list.current?.contains(t)) setOpen(false);
     };
     document.addEventListener('mousedown', onDown);
     return () => document.removeEventListener('mousedown', onDown);
@@ -64,6 +94,7 @@ export function SearchSelect({
           placeholder={value ? (valueLabel ?? 'Selected') : placeholder}
           value={open ? text : (valueLabel ?? '')}
           onFocus={() => setOpen(true)}
+          onClick={() => setOpen(true)}
           onChange={(e) => {
             setText(e.target.value);
             setActive(0);
@@ -80,7 +111,11 @@ export function SearchSelect({
             } else if (e.key === 'Enter' && open && options[active]) {
               e.preventDefault();
               choose(options[active]!);
-            } else if (e.key === 'Escape') {
+            } else if (e.key === 'Tab') {
+              setOpen(false);
+            } else if (e.key === 'Escape' && open) {
+              // Close only the list, not the window it is in.
+              e.stopPropagation();
               setOpen(false);
             }
           }}
@@ -97,8 +132,12 @@ export function SearchSelect({
           <ChevronDown className="h-4 w-4" />
         </div>
       </div>
-      {open && (
-        <ul className="absolute z-50 mt-1 max-h-60 w-full overflow-auto rounded-lg border border-slate-200 bg-white py-1 text-sm shadow-lg">
+      {open && place && createPortal(
+        <ul
+          ref={list}
+          style={place}
+          className="fixed z-[60] overflow-auto rounded-lg border border-slate-200 bg-white py-1 text-sm text-slate-700 shadow-lg"
+        >
           {loading && <li className="px-3 py-2 text-slate-400">Searching…</li>}
           {!loading && options.length === 0 && <li className="px-3 py-2 text-slate-400">No matches</li>}
           {options.map((o, i) => (
@@ -118,7 +157,8 @@ export function SearchSelect({
               </button>
             </li>
           ))}
-        </ul>
+        </ul>,
+        document.body,
       )}
     </div>
   );

@@ -135,7 +135,7 @@ router.get('/:id', async (req, res) => {
       include: {
         contact: {
           select: {
-            id: true, firstName: true, lastName: true, email: true, linkedinUrl: true, unsubscribedAt: true,
+            id: true, firstName: true, lastName: true, email: true, jobTitle: true, linkedinUrl: true, unsubscribedAt: true,
             company: { select: { id: true, name: true } },
           },
         },

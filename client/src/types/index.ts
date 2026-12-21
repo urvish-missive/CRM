@@ -456,7 +456,7 @@ export interface Enrollment {
   nextRunAt: string | null;
   lastError: string | null;
   createdAt: string;
-  contact: Pick<Contact, 'id' | 'firstName' | 'lastName' | 'email' | 'linkedinUrl' | 'unsubscribedAt'> & { company: Option | null };
+  contact: Pick<Contact, 'id' | 'firstName' | 'lastName' | 'email' | 'jobTitle' | 'linkedinUrl' | 'unsubscribedAt'> & { company: Option | null };
   lastEmail: { id: string; sentAt: string; openedAt: string | null; clickedAt: string | null; status: 'SENT' | 'FAILED' } | null;
 }
 

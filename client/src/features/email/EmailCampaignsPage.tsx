@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowUp,
   Eye,
+  LayoutTemplate,
   Linkedin,
   Mail,
   MousePointerClick,
@@ -42,10 +43,11 @@ import {
 } from './emailApi';
 import { AddToCampaignModal } from './AddToCampaignModal';
 import { CONNECT_NOTE_LIMIT, CampaignStatusBadge, EnrollmentBadge, MessageEditor, enrollmentLabels, pct } from './outreach';
-import { placeholdersIn, sequenceLibrary, templateLibrary } from './templateLibrary';
+import { placeholdersIn, sequenceLibrary } from './templateLibrary';
 import { PlaceholderNote } from './EmailSetupPage';
 import { ScheduleFields, scheduleSummary } from './schedule';
 import { StepAttachments } from './StepAttachments';
+import { EmailPreview, SAMPLE_PERSON, TemplatePicker, type PreviewPerson } from './EmailPreview';
 import { confirmDialog } from '@/components/ui/ConfirmDialog';
 
 type StepDraft = Omit<CampaignStep, 'id'>;
@@ -370,10 +372,16 @@ function CampaignEditor({ campaign, editable }: { campaign: CampaignDetail; edit
   const [steps, setSteps] = useState<StepDraft[]>(() => stripIds(campaign.steps));
   const [update, { isLoading: saving }] = useUpdateCampaignMutation();
   const [previewFor, setPreviewFor] = useState<number | null>(null);
+  const [pickFor, setPickFor] = useState<number | null>(null);
+  const [showPreviews, setShowPreviews] = useState(true);
   const running = campaign.status === 'ACTIVE';
   const stepsLocked = !editable || running || campaign.status === 'COMPLETED';
   const usable = senders.filter((s) => canEdit(s.ownerId) || s.id === campaign.senderId);
   const usesAi = steps.some((s) => s.aiPersonalize);
+  // Previews use the campaign's first contact, or a made-up person while it has none.
+  const person = campaign.enrollments.data[0]?.contact ?? SAMPLE_PERSON;
+  const mailbox = senders.find((s) => s.id === senderId) ?? (senderId === campaign.senderId ? campaign.sender : null);
+  const sender = { name: mailbox?.fromName ?? campaign.owner?.name ?? 'Your name', email: mailbox?.fromEmail };
 
   const dirty = useMemo(
     () =>
@@ -471,7 +479,12 @@ function CampaignEditor({ campaign, editable }: { campaign: CampaignDetail; edit
       <h3 className="mb-2 mt-6 text-sm font-semibold text-slate-900">When to send</h3>
       <ScheduleFields value={schedule} onChange={setSchedule} disabled={!editable} />
 
-      <h3 className="mb-2 mt-6 text-sm font-semibold text-slate-900">Steps</h3>
+      <div className="mb-2 mt-6 flex items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold text-slate-900">Steps</h3>
+        <button className="btn-ghost btn-sm" onClick={() => setShowPreviews((v) => !v)} aria-pressed={showPreviews}>
+          <Eye className="h-4 w-4" /> {showPreviews ? 'Hide previews' : 'Show previews'}
+        </button>
+      </div>
       {running && editable && <p className="mb-3 rounded-md bg-amber-50 p-2 text-xs text-amber-800">Pause the campaign to change its steps.</p>}
       <ol className="space-y-4">
         {steps.map((step, i) => {
@@ -534,38 +547,9 @@ function CampaignEditor({ campaign, editable }: { campaign: CampaignDetail; edit
                     </Field>
                   )}
                   {!stepsLocked && (
-                    <select
-                      className="input w-auto"
-                      value=""
-                      aria-label="Use a template"
-                      onChange={(e) => {
-                        const t =
-                          templates.find((x) => x.id === e.target.value) ?? templateLibrary.find((x) => 'lib:' + x.key === e.target.value);
-                        if (t) setStep(i, { body: t.body, ...(isEmail && t.subject ? { subject: t.subject } : {}) });
-                      }}
-                    >
-                      <option value="">Use a template…</option>
-                      {templates.some((t) => t.channel === step.channel) && (
-                        <optgroup label="Your templates">
-                          {templates
-                            .filter((t) => t.channel === step.channel)
-                            .map((t) => (
-                              <option key={t.id} value={t.id}>
-                                {t.name}
-                              </option>
-                            ))}
-                        </optgroup>
-                      )}
-                      <optgroup label="Ready-made">
-                        {templateLibrary
-                          .filter((t) => t.channel === step.channel)
-                          .map((t) => (
-                            <option key={t.key} value={'lib:' + t.key}>
-                              {t.name}
-                            </option>
-                          ))}
-                      </optgroup>
-                    </select>
+                    <button type="button" className="btn-secondary" onClick={() => setPickFor(i)}>
+                      <LayoutTemplate className="h-4 w-4" /> Use a template
+                    </button>
                   )}
                 </div>
                 {isEmail && (
@@ -604,9 +588,26 @@ function CampaignEditor({ campaign, editable }: { campaign: CampaignDetail; edit
                     <Sparkles className="h-4 w-4 text-brand-700" /> Personalise for each contact with AI
                   </label>
                   <button className="btn-ghost btn-sm ml-auto" onClick={() => setPreviewFor(i)}>
-                    <Eye className="h-4 w-4" /> Preview
+                    <Eye className="h-4 w-4" /> Preview for a contact
                   </button>
                 </div>
+                {showPreviews && (
+                  <div>
+                    <p className="mb-1.5 text-xs text-slate-500">
+                      Preview{' '}
+                      {person === SAMPLE_PERSON ? 'with a made-up contact, until you add contacts' : `as ${personName(person)} will see it`}
+                    </p>
+                    <EmailPreview
+                      channel={step.channel}
+                      subject={step.subject}
+                      body={step.body}
+                      person={person}
+                      sender={sender}
+                      attachments={step.attachments}
+                      ai={step.aiPersonalize}
+                    />
+                  </div>
+                )}
                 {!isEmail && (
                   <p className="text-xs text-slate-500">
                     LinkedIn steps go to the contact owner's LinkedIn queue to send by hand. Contacts without a LinkedIn link skip this step.
@@ -632,13 +633,38 @@ function CampaignEditor({ campaign, editable }: { campaign: CampaignDetail; edit
         email includes an unsubscribe link.
       </p>
       {previewFor !== null && steps[previewFor] && (
-        <PreviewModal campaignId={campaign.id} stepIndex={previewFor} step={steps[previewFor]} onClose={() => setPreviewFor(null)} />
+        <PreviewModal campaignId={campaign.id} stepIndex={previewFor} step={steps[previewFor]} person={person} sender={sender} onClose={() => setPreviewFor(null)} />
+      )}
+      {pickFor !== null && steps[pickFor] && (
+        <TemplatePicker
+          channel={steps[pickFor].channel}
+          templates={templates}
+          person={person}
+          sender={sender}
+          onPick={(t) => setStep(pickFor, { body: t.body, ...(steps[pickFor]?.channel === 'EMAIL' && t.subject ? { subject: t.subject } : {}) })}
+          onClose={() => setPickFor(null)}
+        />
       )}
     </div>
   );
 }
 
-function PreviewModal({ campaignId, stepIndex, step, onClose }: { campaignId: string; stepIndex: number; step: StepDraft; onClose: () => void }) {
+function PreviewModal({
+  campaignId,
+  stepIndex,
+  step,
+  person,
+  sender,
+  onClose,
+}: {
+  campaignId: string;
+  stepIndex: number;
+  step: StepDraft;
+  /** Shown until a contact is picked. */
+  person: PreviewPerson;
+  sender: { name: string; email?: string | null };
+  onClose: () => void;
+}) {
   const [contact, setContact] = useState<{ id: string | null; label: string | null }>({ id: null, label: null });
   const [preview, { data, isLoading, reset }] = usePreviewStepMutation();
   useEffect(() => {
@@ -656,9 +682,9 @@ function PreviewModal({ campaignId, stepIndex, step, onClose }: { campaignId: st
       onClose={onClose}
       size="lg"
       title={`Preview step ${stepIndex + 1}`}
-      description={step.aiPersonalize ? 'The AI writes a version for the contact you pick (this uses the AI).' : 'Fields filled in for the contact you pick.'}
+      description={step.aiPersonalize ? 'Pick a contact and the AI writes their version (this uses AI credits).' : 'Pick a contact to see the message with their details.'}
     >
-      <div className="space-y-4">
+      <div className="min-h-[24rem] space-y-4">
         <Field label="Preview for" htmlFor="pv-contact">
           <ContactPicker id="pv-contact" value={contact.id} valueLabel={contact.label} onChange={(id, label) => setContact({ id, label })} />
         </Field>
@@ -667,15 +693,26 @@ function PreviewModal({ campaignId, stepIndex, step, onClose }: { campaignId: st
             <Spinner /> {step.aiPersonalize ? 'AI is writing…' : 'Loading…'}
           </p>
         )}
-        {data && (
-          <div className="rounded-lg border border-slate-200 p-4 text-sm">
-            {data.subject && (
-              <p className="mb-3 border-b border-slate-100 pb-2">
-                <span className="text-slate-500">Subject:</span> <span className="font-medium">{data.subject}</span>
-              </p>
-            )}
-            <p className="whitespace-pre-line text-slate-800">{data.body}</p>
-          </div>
+        {!isLoading && !(contact.id && data) && (
+          <EmailPreview
+            channel={step.channel}
+            subject={step.subject}
+            body={step.body}
+            person={person}
+            sender={sender}
+            attachments={step.attachments}
+            ai={step.aiPersonalize}
+          />
+        )}
+        {contact.id && data && (
+          <EmailPreview
+            channel={step.channel}
+            subject={data.subject}
+            body={data.body}
+            person={{ firstName: contact.label ?? '' }}
+            sender={sender}
+            attachments={step.attachments}
+          />
         )}
       </div>
     </Modal>

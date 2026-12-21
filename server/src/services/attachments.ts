@@ -35,10 +35,12 @@ export function attachmentKind(filename: string, _reportedMime: string) {
 }
 
 /** What a campaign step stores: which files, and whether an image is shown inside the email. */
+// Steps saved before files existed hold null; that means no files.
 export const stepAttachmentsSchema = z
   .array(z.object({ id: z.string().max(50), inline: z.boolean().default(false) }))
   .max(MAX_ATTACHMENTS_PER_STEP, `Up to ${MAX_ATTACHMENTS_PER_STEP} files per email`)
-  .default([]);
+  .nullish()
+  .transform((v) => v ?? []);
 export type StepAttachments = z.infer<typeof stepAttachmentsSchema>;
 
 export function readStepAttachments(value: unknown): StepAttachments {
