@@ -1,0 +1,4 @@
+-- AlterTable
+ALTER TABLE `Contact` ADD COLUMN `doNotContact` BOOLEAN NOT NULL DEFAULT false,
+    ADD COLUMN `linkedinStatus` ENUM('NONE', 'REQUESTED', 'CONNECTED') NOT NULL DEFAULT 'NONE';
+

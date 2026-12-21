@@ -1,54 +1,69 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Pencil, Plus, Search, Trash2, Upload, Users } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Linkedin, Pencil, Plus, Search, Trash2, Upload, Users } from 'lucide-react';
 import { toast } from 'sonner';
-import { Badge, EmptyState, PageHeader, PageLoader, Pagination, StatusBadge } from '@/components/ui';
+import { Badge, EmptyState, PageHeader, PageLoader, Pagination, Spinner, lifecycleSelectClass } from '@/components/ui';
+import { OwnerFilter } from '@/components/pickers';
 import { useDebounce } from '@/hooks/useDebounce';
-import { contactName, formatDate, getErrorMessage } from '@/lib/utils';
-import type { BulkContactAction, Contact, ContactStatus } from '@/types';
-import { useGetListsQuery } from '@/features/lists/listsApi';
-import { useBulkContactsMutation, useDeleteContactMutation, useGetContactsQuery, useGetTagsQuery } from './contactsApi';
+import { usePermissions } from '@/hooks/usePermissions';
+import { cn, formatDate, getErrorMessage, lifecycleHelp, lifecycleLabels, personName } from '@/lib/utils';
+import type { BulkContactAction, Contact, LifecycleStage, LinkedInStatus } from '@/types';
+import { LinkedInStatusBadge, linkedinStatusLabels } from '@/features/email/outreach';
+import { useGetTeamQuery } from '@/features/team/teamApi';
+import { useBulkContactsMutation, useDeleteContactMutation, useGetContactsQuery, useUpdateContactMutation } from './contactsApi';
+import { AddToCampaignModal } from '@/features/email/AddToCampaignModal';
+import { QueueLinkedInModal } from '@/features/linkedin/QueueLinkedInModal';
 import { ContactFormModal } from './ContactFormModal';
 import { ImportContactsModal } from './ImportContactsModal';
+import { confirmDialog } from '@/components/ui/ConfirmDialog';
 
-interface Props {
-  /** When set, the table is scoped to one list (used by the list detail page). */
-  listId?: string;
-  embedded?: boolean;
-}
-
-export default function ContactsPage({ listId, embedded }: Props) {
+export default function ContactsPage() {
+  const { canEdit, editAll } = usePermissions();
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
-  const [status, setStatus] = useState<ContactStatus | ''>('');
-  const [tagId, setTagId] = useState('');
-  const [listFilter, setListFilter] = useState('');
+  const [ownerId, setOwnerId] = useState('');
+  const [linkedin, setLinkedin] = useState<LinkedInStatus | 'nolink' | ''>('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [editing, setEditing] = useState<Contact | null>(null);
+  const [outreach, setOutreach] = useState<'email' | 'linkedin' | null>(null);
   const [formOpen, setFormOpen] = useState(false);
-  const [importOpen, setImportOpen] = useState(false);
+  const [editing, setEditing] = useState<Contact | null>(null);
+  const [saving, setSaving] = useState<string | null>(null);
+  const [updateContact] = useUpdateContactMutation();
+  const [deleteContact] = useDeleteContactMutation();
+  // Settings → Data links here with ?import=1 to open the import dialog straight away.
+  // The dashboard links here with ?lifecycle=STAGE to show one stage.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [importOpen, setImportOpen] = useState(searchParams.get('import') === '1');
+  const [lifecycle, setLifecycle] = useState<LifecycleStage | ''>(() => {
+    const v = searchParams.get('lifecycle');
+    return v && v in lifecycleLabels ? (v as LifecycleStage) : '';
+  });
+  useEffect(() => {
+    if (searchParams.has('import') || searchParams.has('lifecycle')) setSearchParams({}, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const debouncedSearch = useDebounce(search);
+  const { data: team = [] } = useGetTeamQuery();
 
-  const effectiveList = listId ?? listFilter;
   const { data, isLoading, isFetching, error } = useGetContactsQuery({
     page,
     pageSize: 25,
     search: debouncedSearch,
-    status,
-    tagId,
-    listId: effectiveList,
+    lifecycle,
+    ownerId,
+    linkedin,
   });
-  const { data: tags = [] } = useGetTagsQuery();
-  const { data: lists = [] } = useGetListsQuery();
   const [bulk, { isLoading: bulkBusy }] = useBulkContactsMutation();
-  const [remove] = useDeleteContactMutation();
 
   useEffect(() => {
     setPage(1);
     setSelected(new Set());
-  }, [debouncedSearch, status, tagId, effectiveList]);
+  }, [debouncedSearch, lifecycle, ownerId, linkedin]);
 
   const rows = useMemo(() => data?.data ?? [], [data]);
-  const allSelected = rows.length > 0 && rows.every((r) => selected.has(r.id));
+  const selectable = rows.filter((r) => canEdit(r.ownerId));
+  const allSelected = selectable.length > 0 && selectable.every((r) => selected.has(r.id));
+  const ids = [...selected];
 
   const toggle = (id: string) =>
     setSelected((s) => {
@@ -58,150 +73,159 @@ export default function ContactsPage({ listId, embedded }: Props) {
       return next;
     });
 
+  /** Stage dropdown in the table: saves as soon as it changes. */
+  const changeStage = async (c: Contact, lifecycle: LifecycleStage) => {
+    if (lifecycle === c.lifecycle) return;
+    setSaving(c.id);
+    try {
+      await updateContact({ id: c.id, lifecycle }).unwrap();
+      toast.success(`${personName(c)} → ${lifecycleLabels[lifecycle]}`);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    } finally {
+      setSaving(null);
+    }
+  };
+
+  const removeContact = async (c: Contact) => {
+    if (!(await confirmDialog({ title: `Delete ${personName(c)}?`, message: 'Their notes and activity history are deleted too. This cannot be undone.' }))) return;
+    try {
+      await deleteContact(c.id).unwrap();
+      setSelected((s) => {
+        const next = new Set(s);
+        next.delete(c.id);
+        return next;
+      });
+      toast.success(`Deleted ${personName(c)}`);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    }
+  };
+
   const runBulk = async (action: BulkContactAction, message: string) => {
     try {
-      const { affected } = await bulk(action).unwrap();
-      toast.success(`${message} (${affected})`);
+      const { affected, skipped } = await bulk(action).unwrap();
+      toast.success(`${message} ${affected} contact(s)${skipped ? ` · ${skipped} skipped (owned by others)` : ''}`);
       setSelected(new Set());
     } catch (err) {
       toast.error(getErrorMessage(err));
     }
   };
 
-  const ids = [...selected];
-
-  const onBulkSelect = (value: string) => {
+  const onBulk = async (value: string) => {
     if (!value || !ids.length) return;
-    if (value === 'delete') {
-      if (confirm(`Delete ${ids.length} contact(s)? This cannot be undone.`)) void runBulk({ action: 'delete', ids }, 'Deleted');
-    } else if (value === 'unsubscribe') void runBulk({ action: 'unsubscribe', ids }, 'Unsubscribed');
-    else if (value === 'resubscribe') void runBulk({ action: 'resubscribe', ids }, 'Resubscribed');
-    else if (value === 'addTags') {
-      const input = prompt('Tags to add (comma separated)');
-      const tagNames = input?.split(',').map((t) => t.trim()).filter(Boolean) ?? [];
-      if (tagNames.length) void runBulk({ action: 'addTags', ids, tags: tagNames }, 'Tagged');
-    } else if (value === 'removeFromList' && listId) {
-      void runBulk({ action: 'removeFromList', ids, listId }, 'Removed from list');
-    } else if (value.startsWith('list:')) {
-      void runBulk({ action: 'addToList', ids, listId: value.slice(5) }, 'Added to list');
+    if (value === 'campaign' || value === 'linkedin') {
+      setOutreach(value === 'campaign' ? 'email' : 'linkedin');
+    } else if (value === 'delete') {
+      if (
+        await confirmDialog({
+          title: `Delete ${ids.length} contact${ids.length === 1 ? '' : 's'}?`,
+          message: 'Their notes and activity history are deleted too. This cannot be undone.',
+        })
+      )
+        void runBulk({ action: 'delete', ids }, 'Deleted');
+    } else if (value.startsWith('life:')) {
+      void runBulk({ action: 'setLifecycle', ids, lifecycle: value.slice(5) as LifecycleStage }, 'Updated');
+    } else if (value.startsWith('owner:')) {
+      const owner = value.slice(6);
+      void runBulk({ action: 'setOwner', ids, ownerId: owner === 'none' ? null : owner }, 'Reassigned');
     }
   };
-
-  const onDelete = async (c: Contact) => {
-    if (!confirm(`Delete ${c.email}? This cannot be undone.`)) return;
-    try {
-      await remove(c.id).unwrap();
-      toast.success('Contact deleted');
-    } catch (err) {
-      toast.error(getErrorMessage(err));
-    }
-  };
-
-  const actions = (
-    <>
-      <button className="btn-secondary" onClick={() => setImportOpen(true)}>
-        <Upload className="h-4 w-4" /> Import CSV
-      </button>
-      <button
-        className="btn-primary"
-        onClick={() => {
-          setEditing(null);
-          setFormOpen(true);
-        }}
-      >
-        <Plus className="h-4 w-4" /> Add contact
-      </button>
-    </>
-  );
 
   return (
-    <>
-      {embedded ? (
-        <div className="mb-4 flex justify-end gap-2">{actions}</div>
-      ) : (
-        <PageHeader title="Contacts" description="Everyone you can email" actions={actions} />
-      )}
+    <div className="page-fill">
+      <PageHeader
+        title="Contacts"
+        description="The people you sell to."
+        actions={
+          <>
+            <button className="btn-secondary" onClick={() => setImportOpen(true)}>
+              <Upload className="h-4 w-4" /> Import
+            </button>
+            <button className="btn-primary" onClick={() => setFormOpen(true)}>
+              <Plus className="h-4 w-4" /> Add contact
+            </button>
+          </>
+        }
+      />
 
-      <div className="card overflow-hidden">
-        <div className="flex flex-col gap-3 border-b border-slate-100 p-3 lg:flex-row lg:items-center">
-          <div className="relative flex-1">
+      <div className="card card-fill overflow-hidden">
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 p-3">
+          <div className="relative min-w-[200px] flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               className="input pl-9"
-              placeholder="Search name, email or company…"
+              placeholder="Search name, email, phone, company…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
-          <div className="flex flex-wrap gap-2">
-            <select className="input w-auto" value={status} onChange={(e) => setStatus(e.target.value as ContactStatus | '')}>
-              <option value="">All statuses</option>
-              <option value="SUBSCRIBED">Subscribed</option>
-              <option value="UNSUBSCRIBED">Unsubscribed</option>
-              <option value="BOUNCED">Bounced</option>
-            </select>
-            <select className="input w-auto" value={tagId} onChange={(e) => setTagId(e.target.value)}>
-              <option value="">All tags</option>
-              {tags.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name} ({t.contactCount})
-                </option>
-              ))}
-            </select>
-            {!listId && (
-              <select className="input w-auto" value={listFilter} onChange={(e) => setListFilter(e.target.value)}>
-                <option value="">All lists</option>
-                {lists.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.name}
+          <select className="input w-auto" value={lifecycle} onChange={(e) => setLifecycle(e.target.value as LifecycleStage | '')} aria-label="Stage">
+            <option value="">All stages</option>
+            {Object.entries(lifecycleLabels).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+          <OwnerFilter value={ownerId} onChange={setOwnerId} />
+          <select className="input w-auto" value={linkedin} onChange={(e) => setLinkedin(e.target.value as LinkedInStatus | 'nolink' | '')} aria-label="LinkedIn">
+            <option value="">Any LinkedIn status</option>
+            {Object.entries(linkedinStatusLabels).map(([k, v]) => (
+              <option key={k} value={k}>
+                LinkedIn: {v}
+              </option>
+            ))}
+            <option value="nolink">No LinkedIn profile</option>
+          </select>
+          {ids.length > 0 && (
+            <select className="input w-auto" value="" disabled={bulkBusy} onChange={(e) => void onBulk(e.target.value)} aria-label="Bulk actions">
+              <option value="">{ids.length} selected…</option>
+              <optgroup label="Outreach">
+                <option value="campaign">Add to email campaign…</option>
+                <option value="linkedin">Add to LinkedIn queue…</option>
+              </optgroup>
+              <optgroup label="Set stage">
+                {Object.entries(lifecycleLabels).map(([k, v]) => (
+                  <option key={k} value={`life:${k}`}>
+                    {v}
                   </option>
                 ))}
-              </select>
-            )}
-          </div>
-        </div>
-
-        {selected.size > 0 && (
-          <div className="flex items-center gap-3 border-b border-brand-100 bg-brand-50 px-4 py-2 text-sm">
-            <span className="font-medium text-brand-800">{selected.size} selected</span>
-            <select
-              className="input w-auto py-1.5"
-              value=""
-              disabled={bulkBusy}
-              onChange={(e) => onBulkSelect(e.target.value)}
-            >
-              <option value="">Bulk actions…</option>
-              <option value="addTags">Add tags…</option>
-              {lists
-                .filter((l) => l.id !== listId)
-                .map((l) => (
-                  <option key={l.id} value={`list:${l.id}`}>
-                    Add to “{l.name}”
-                  </option>
-                ))}
-              {listId && <option value="removeFromList">Remove from this list</option>}
-              <option value="unsubscribe">Unsubscribe</option>
-              <option value="resubscribe">Resubscribe</option>
+              </optgroup>
+              {editAll && (
+                <optgroup label="Assign to">
+                  {team
+                    .filter((m) => m.active)
+                    .map((m) => (
+                      <option key={m.id} value={`owner:${m.id}`}>
+                        {m.name}
+                      </option>
+                    ))}
+                  <option value="owner:none">Unassigned</option>
+                </optgroup>
+              )}
               <option value="delete">Delete</option>
             </select>
-            <button className="btn-ghost btn-sm ml-auto" onClick={() => setSelected(new Set())}>
-              Clear
-            </button>
-          </div>
-        )}
+          )}
+        </div>
 
         {isLoading ? (
           <PageLoader />
         ) : error ? (
           <p className="p-6 text-sm text-red-600">{getErrorMessage(error)}</p>
-        ) : rows.length === 0 ? (
+        ) : !rows.length ? (
           <EmptyState
             icon={Users}
-            title={search || status || tagId || listFilter ? 'No contacts match your filters' : 'No contacts yet'}
-            description="Add contacts one by one or import a CSV."
+            title={debouncedSearch || lifecycle || ownerId || linkedin ? 'No matching contacts' : 'No contacts yet'}
+            description="Add contacts one by one, or import a CSV from your spreadsheet or old CRM."
+            action={
+              <button className="btn-primary" onClick={() => setFormOpen(true)}>
+                <Plus className="h-4 w-4" /> Add contact
+              </button>
+            }
           />
         ) : (
-          <div className={`overflow-x-auto transition-opacity ${isFetching ? 'opacity-60' : ''}`}>
+          <div className={cn('table-scroll', isFetching && 'opacity-60')}>
             <table className="table-base">
               <thead>
                 <tr>
@@ -209,17 +233,17 @@ export default function ContactsPage({ listId, embedded }: Props) {
                     <input
                       type="checkbox"
                       aria-label="Select all"
-                      className="rounded border-slate-300"
                       checked={allSelected}
-                      onChange={() => setSelected(allSelected ? new Set() : new Set(rows.map((r) => r.id)))}
+                      onChange={() => setSelected(allSelected ? new Set() : new Set(selectable.map((r) => r.id)))}
                     />
                   </th>
-                  <th>Contact</th>
+                  <th>Name</th>
                   <th>Company</th>
-                  <th>Tags</th>
-                  <th>Status</th>
+                  <th>Stage</th>
+                  <th>LinkedIn</th>
+                  <th>Phone</th>
                   <th>Added</th>
-                  <th />
+                  <th className="sticky right-0 z-20 w-24 bg-slate-50 text-right shadow-[inset_1px_0_0_#e2e8f0,inset_0_-1px_0_#e2e8f0]">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -228,44 +252,84 @@ export default function ContactsPage({ listId, embedded }: Props) {
                     <td>
                       <input
                         type="checkbox"
-                        aria-label={`Select ${c.email}`}
-                        className="rounded border-slate-300"
+                        aria-label={`Select ${personName(c)}`}
+                        disabled={!canEdit(c.ownerId)}
                         checked={selected.has(c.id)}
                         onChange={() => toggle(c.id)}
                       />
                     </td>
                     <td>
-                      <div className="font-medium text-slate-900">{contactName(c) || '—'}</div>
-                      <div className="text-xs text-slate-500">{c.email}</div>
+                      <div className="flex items-center gap-1.5">
+                        <Link to={`/contacts/${c.id}`} className="font-medium text-slate-900 hover:text-brand-700 hover:underline">
+                          {personName(c)}
+                        </Link>
+                        {c.linkedinUrl && /^https?:\/\//i.test(c.linkedinUrl) && (
+                          <a
+                            href={c.linkedinUrl}
+                            target="_blank"
+                            rel="noreferrer noopener"
+                            className="rounded p-0.5 text-[#0a66c2] hover:bg-sky-50"
+                            aria-label={`Open ${personName(c)}'s LinkedIn profile`}
+                            title="Open LinkedIn profile"
+                          >
+                            <Linkedin className="h-3.5 w-3.5" />
+                          </a>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500">{c.email ?? c.jobTitle ?? ''}</p>
                     </td>
-                    <td>{c.company ?? <span className="text-slate-400">—</span>}</td>
-                    <td className="max-w-xs whitespace-normal">
-                      <div className="flex flex-wrap gap-1">
-                        {c.tags.map((t) => (
-                          <Badge key={t.id} tone="teal">
-                            {t.name}
-                          </Badge>
-                        ))}
+                    <td className="max-w-[14rem] truncate">
+                      {c.company ? (
+                        <Link to={`/companies/${c.company.id}`} className="hover:underline">
+                          {c.company.name}
+                        </Link>
+                      ) : (
+                        <span className="text-slate-400">—</span>
+                      )}
+                    </td>
+                    <td>
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          className={cn('input w-52 py-1 text-sm font-medium', lifecycleSelectClass[c.lifecycle])}
+                          aria-label={`Stage for ${personName(c)}`}
+                          title={lifecycleHelp[c.lifecycle]}
+                          value={c.lifecycle}
+                          disabled={!canEdit(c.ownerId) || saving === c.id}
+                          onChange={(e) => void changeStage(c, e.target.value as LifecycleStage)}
+                        >
+                          {(Object.keys(lifecycleLabels) as LifecycleStage[]).map((k) => (
+                            <option key={k} value={k} title={lifecycleHelp[k]} className="bg-white text-slate-900">
+                              {lifecycleLabels[k]}
+                            </option>
+                          ))}
+                        </select>
+                        {saving === c.id && <Spinner />}
                       </div>
                     </td>
                     <td>
-                      <StatusBadge status={c.status} />
+                      <div className="flex flex-wrap items-center gap-1">
+                        <LinkedInStatusBadge status={c.linkedinStatus} />
+                        {c.doNotContact && <Badge tone="red">Do not contact</Badge>}
+                      </div>
                     </td>
-                    <td className="text-slate-500">{formatDate(c.createdAt, false)}</td>
-                    <td className="text-right">
-                      <button
-                        className="btn-ghost"
-                        aria-label="Edit"
-                        onClick={() => {
-                          setEditing(c);
-                          setFormOpen(true);
-                        }}
-                      >
-                        <Pencil className="h-4 w-4" />
-                      </button>
-                      <button className="btn-ghost hover:text-red-600" aria-label="Delete" onClick={() => onDelete(c)}>
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                    <td>{c.phone ?? <span className="text-slate-400">—</span>}</td>
+                    <td className="whitespace-nowrap">{formatDate(c.createdAt, false)}</td>
+                    <td className="sticky right-0 bg-white shadow-[inset_1px_0_0_#f1f5f9]">
+                      {canEdit(c.ownerId) && (
+                        <div className="flex justify-end gap-1">
+                          <button className="btn-ghost btn-sm" onClick={() => setEditing(c)} aria-label={`Edit ${personName(c)}`} title="Edit">
+                            <Pencil className="h-4 w-4" />
+                          </button>
+                          <button
+                            className="btn-ghost btn-sm text-red-600 hover:bg-red-50"
+                            onClick={() => void removeContact(c)}
+                            aria-label={`Delete ${personName(c)}`}
+                            title="Delete"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -276,8 +340,11 @@ export default function ContactsPage({ listId, embedded }: Props) {
         {data && <Pagination meta={data.meta} onPage={setPage} />}
       </div>
 
-      <ContactFormModal open={formOpen} onClose={() => setFormOpen(false)} contact={editing} defaultListId={listId} />
-      <ImportContactsModal open={importOpen} onClose={() => setImportOpen(false)} defaultListId={listId} />
-    </>
+      <ContactFormModal open={formOpen} onClose={() => setFormOpen(false)} />
+      <ContactFormModal open={Boolean(editing)} onClose={() => setEditing(null)} contact={editing} />
+      {outreach === 'email' && <AddToCampaignModal open contactIds={ids} onClose={() => setOutreach(null)} />}
+      {outreach === 'linkedin' && <QueueLinkedInModal open contactIds={ids} onClose={() => setOutreach(null)} />}
+      <ImportContactsModal open={importOpen} onClose={() => setImportOpen(false)} />
+    </div>
   );
 }

@@ -1,0 +1,817 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowUp,
+  Eye,
+  Linkedin,
+  Mail,
+  MousePointerClick,
+  Pause,
+  Play,
+  Plus,
+  Reply,
+  Save,
+  Send,
+  Settings2,
+  Sparkles,
+  Trash2,
+  UserPlus,
+  Users,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { EmptyState, Field, Modal, PageHeader, PageLoader, Pagination, Spinner, StatCard } from '@/components/ui';
+import { ContactPicker } from '@/components/pickers';
+import { usePermissions } from '@/hooks/usePermissions';
+import { cn, formatDate, formatDue, getErrorMessage, personName } from '@/lib/utils';
+import type { CampaignDetail, CampaignStep, EnrollmentStatus } from '@/types';
+import {
+  useCreateCampaignMutation,
+  useDeleteCampaignMutation,
+  useGetCampaignQuery,
+  useGetCampaignsQuery,
+  useGetSendersQuery,
+  useGetTemplatesQuery,
+  usePauseCampaignMutation,
+  usePreviewStepMutation,
+  useRemoveEnrollmentMutation,
+  useSetEnrollmentStatusMutation,
+  useStartCampaignMutation,
+  useUpdateCampaignMutation,
+} from './emailApi';
+import { AddToCampaignModal } from './AddToCampaignModal';
+import { CONNECT_NOTE_LIMIT, CampaignStatusBadge, EnrollmentBadge, MessageEditor, enrollmentLabels, pct } from './outreach';
+import { placeholdersIn, sequenceLibrary, templateLibrary } from './templateLibrary';
+import { PlaceholderNote } from './EmailSetupPage';
+import { ScheduleFields, scheduleSummary } from './schedule';
+import { StepAttachments } from './StepAttachments';
+import { confirmDialog } from '@/components/ui/ConfirmDialog';
+
+type StepDraft = Omit<CampaignStep, 'id'>;
+const stripIds = (steps: CampaignStep[]): StepDraft[] => steps.map(({ id: _id, ...s }) => s);
+
+/** Page 1 of email: every campaign, and (with ?c=id) one campaign's steps, contacts and results. */
+export default function EmailCampaignsPage() {
+  const [params, setParams] = useSearchParams();
+  const id = params.get('c');
+  return id ? <CampaignView id={id} onBack={() => setParams({})} /> : <CampaignList onOpen={(c) => setParams({ c })} />;
+}
+
+function stepSummary(steps: CampaignStep[]) {
+  if (!steps.length) return 'No steps';
+  const email = steps.filter((s) => s.channel === 'EMAIL').length;
+  const li = steps.length - email;
+  return [email && `${email} email`, li && `${li} LinkedIn`].filter(Boolean).join(' + ') + (steps.length > 1 ? ' steps' : ' step');
+}
+
+// ---------------- List ----------------
+
+function CampaignList({ onOpen }: { onOpen: (id: string) => void }) {
+  const { data: campaigns = [], isLoading } = useGetCampaignsQuery(undefined, { pollingInterval: 30_000 });
+  const [creating, setCreating] = useState(false);
+  return (
+    <div className="page-fill">
+      <PageHeader
+        title="Email campaigns"
+        description="One-off emails and automatic follow-up sequences, sent from your own mailbox. Steps can also queue LinkedIn messages."
+        actions={
+          <>
+            <Link className="btn-secondary" to="/email/setup">
+              <Settings2 className="h-4 w-4" /> Email setup
+            </Link>
+            <button className="btn-primary" onClick={() => setCreating(true)}>
+              <Plus className="h-4 w-4" /> New campaign
+            </button>
+          </>
+        }
+      />
+      <div className="card card-fill overflow-hidden">
+        {isLoading ? (
+          <PageLoader />
+        ) : !campaigns.length ? (
+          <EmptyState
+            icon={Mail}
+            title="No campaigns yet"
+            description="Connect a mailbox in Email setup, then create a campaign: write the steps, add contacts and start it."
+            action={
+              <button className="btn-primary" onClick={() => setCreating(true)}>
+                <Plus className="h-4 w-4" /> New campaign
+              </button>
+            }
+          />
+        ) : (
+          <div className="table-scroll">
+            <table className="table-base">
+              <thead>
+                <tr>
+                  <th>Campaign</th>
+                  <th>Status</th>
+                  <th className="text-right">Contacts</th>
+                  <th className="text-right">Sent</th>
+                  <th className="text-right">Opened</th>
+                  <th className="text-right">Replied</th>
+                </tr>
+              </thead>
+              <tbody>
+                {campaigns.map((c) => (
+                  <tr key={c.id} className="cursor-pointer hover:bg-slate-50" onClick={() => onOpen(c.id)}>
+                    <td>
+                      <p className="font-medium text-slate-900">{c.name}</p>
+                      <p className="text-xs text-slate-500">
+                        {stepSummary(c.steps)}
+                        {c.sender ? ` · from ${c.sender.fromEmail}` : ''}
+                      </p>
+                    </td>
+                    <td>
+                      <CampaignStatusBadge status={c.status} />
+                    </td>
+                    <td className="text-right tabular-nums">{c.stats.enrolled}</td>
+                    <td className="text-right tabular-nums">{c.stats.sent}</td>
+                    <td className="text-right tabular-nums">{pct(c.stats.opened, c.stats.sent)}</td>
+                    <td className="text-right tabular-nums">{c.stats.replied}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+      {creating && <NewCampaignModal onClose={() => setCreating(false)} onCreated={onOpen} />}
+    </div>
+  );
+}
+
+const starterSteps: StepDraft[] = [
+  {
+    channel: 'EMAIL',
+    linkedinKind: null,
+    delayDays: 0,
+    subject: 'quick question, {{firstName}}',
+    body: 'Hi {{firstName|there}},\n\n\n\n{{senderName}}',
+    aiPersonalize: false,
+  },
+];
+
+function NewCampaignModal({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
+  const [name, setName] = useState('');
+  const [sequence, setSequence] = useState('cold-4');
+  const { data: senders = [] } = useGetSendersQuery();
+  const { canEdit } = usePermissions();
+  const mine = senders.filter((s) => s.active && canEdit(s.ownerId));
+  const [create, { isLoading }] = useCreateCampaignMutation();
+  const submit = async () => {
+    try {
+      const steps = sequenceLibrary.find((q) => q.key === sequence)?.steps ?? starterSteps;
+      const c = await create({
+        name: name.trim(),
+        senderId: mine[0]?.id ?? null,
+        steps,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+      }).unwrap();
+      onCreated(c.id);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    }
+  };
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      size="lg"
+      title="New campaign"
+      footer={
+        <>
+          <button className="btn-secondary" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn-primary" disabled={!name.trim() || isLoading} onClick={submit}>
+            {isLoading && <Spinner />} Create
+          </button>
+        </>
+      }
+    >
+      <Field label="Name" htmlFor="nc-name" hint="Only your team sees this, e.g. “Q1 logistics outreach”">
+        <input
+          id="nc-name"
+          className="input"
+          autoFocus
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && name.trim() && void submit()}
+        />
+      </Field>
+      <fieldset className="mt-4">
+        <legend className="mb-2 text-sm font-medium text-slate-700">Start from</legend>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {sequenceLibrary.map((q) => (
+            <label
+              key={q.key}
+              className={cn(
+                'flex cursor-pointer gap-2 rounded-lg p-3 text-sm ring-1',
+                sequence === q.key ? 'bg-brand-50 ring-brand-500' : 'ring-slate-200 hover:bg-slate-50',
+              )}
+            >
+              <input type="radio" name="nc-seq" className="mt-0.5" checked={sequence === q.key} onChange={() => setSequence(q.key)} />
+              <span>
+                <span className="block font-medium text-slate-900">{q.name}</span>
+                <span className="text-slate-500">{q.description}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+        <p className="mt-2 text-xs text-slate-500">You can change every step afterwards. Replace the parts in [[double brackets]] before starting.</p>
+      </fieldset>
+    </Modal>
+  );
+}
+
+// ---------------- One campaign ----------------
+
+function CampaignView({ id, onBack }: { id: string; onBack: () => void }) {
+  const [page, setPage] = useState(1);
+  const [status, setStatus] = useState<EnrollmentStatus | ''>('');
+  const { data: c, isLoading, error } = useGetCampaignQuery({ id, page, status }, { pollingInterval: 20_000 });
+  const { canEdit } = usePermissions();
+  const [start, { isLoading: starting }] = useStartCampaignMutation();
+  const [pause, { isLoading: pausing }] = usePauseCampaignMutation();
+  const [remove] = useDeleteCampaignMutation();
+  const [adding, setAdding] = useState(false);
+
+  if (isLoading) return <PageLoader />;
+  if (error || !c) return <p className="card p-6 text-sm text-red-600">{getErrorMessage(error, 'Campaign not found')}</p>;
+  const editable = canEdit(c.ownerId);
+  const s = c.stats;
+
+  const run = async (p: Promise<unknown>, ok: string) => {
+    try {
+      await p;
+      toast.success(ok);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    }
+  };
+
+  const onStart = async () => {
+    const first = c.steps[0];
+    const ok =
+      c.status === 'DRAFT'
+        ? await confirmDialog({
+            title: `Start "${c.name}"?`,
+            message: `The first step goes to ${s.enrolled} contact(s) ${first?.delayDays ? `after ${first.delayDays} day(s)` : 'as soon as possible'}, ${scheduleSummary(c)}.`,
+            confirmLabel: 'Start campaign',
+            danger: false,
+          })
+        : await confirmDialog({ title: 'Resume this campaign?', message: 'Sending picks up where it stopped.', confirmLabel: 'Resume', danger: false });
+    if (ok) void run(start(c.id).unwrap(), c.status === 'DRAFT' ? 'Campaign started' : 'Campaign resumed');
+  };
+
+  return (
+    <div>
+      <button onClick={onBack} className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
+        <ArrowLeft className="h-4 w-4" /> All campaigns
+      </button>
+      <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-2xl font-semibold tracking-tight">{c.name}</h1>
+            <CampaignStatusBadge status={c.status} />
+          </div>
+          <p className="mt-1 text-sm text-slate-500">
+            {stepSummary(c.steps)}
+            {c.startedAt ? ` · started ${formatDate(c.startedAt, false)}` : ''} · owner {c.owner?.name ?? '—'}
+          </p>
+        </div>
+        {editable && (
+          <div className="flex flex-wrap gap-2">
+            {c.status !== 'COMPLETED' && (
+              <button className="btn-secondary" onClick={() => setAdding(true)}>
+                <UserPlus className="h-4 w-4" /> Add contacts
+              </button>
+            )}
+            {(c.status === 'DRAFT' || c.status === 'PAUSED') && (
+              <button className="btn-primary" disabled={starting} onClick={onStart}>
+                {starting ? <Spinner /> : <Play className="h-4 w-4" />} {c.status === 'DRAFT' ? 'Start' : 'Resume'}
+              </button>
+            )}
+            {c.status === 'ACTIVE' && (
+              <button className="btn-secondary" disabled={pausing} onClick={() => void run(pause(c.id).unwrap(), 'Campaign paused')}>
+                <Pause className="h-4 w-4" /> Pause
+              </button>
+            )}
+            {c.status !== 'ACTIVE' && (
+              <button
+                className="btn-ghost"
+                aria-label="Delete campaign"
+                onClick={async () => {
+                  if (
+                    await confirmDialog({ title: `Delete "${c.name}"?`, message: "Emails already sent stay on the contacts' history." })
+                  )
+                    void remove(c.id)
+                      .unwrap()
+                      .then(onBack)
+                      .catch((e) => toast.error(getErrorMessage(e)));
+                }}
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
+        <StatCard label="Contacts" value={s.enrolled} icon={Users} sub={`${s.active} in progress`} />
+        <StatCard label="Emails sent" value={s.sent} icon={Send} />
+        <StatCard label="Opened" value={pct(s.opened, s.sent)} icon={Eye} sub={`${s.opened} emails`} />
+        <StatCard label="Clicked" value={pct(s.clicked, s.sent)} icon={MousePointerClick} sub={`${s.clicked} emails`} />
+        <StatCard label="Replied" value={s.replied} icon={Reply} sub={`${pct(s.replied, s.enrolled)} of contacts`} />
+        <StatCard label="LinkedIn tasks" value={s.linkedin} icon={Linkedin} />
+      </div>
+
+      <div className="grid gap-6 xl:grid-cols-5">
+        <div className="xl:col-span-3">
+          <CampaignEditor key={c.id + c.status} campaign={c} editable={editable} />
+        </div>
+        <div className="xl:col-span-2">
+          <Enrollments
+            campaign={c}
+            editable={editable}
+            status={status}
+            setStatus={(v) => {
+              setStatus(v);
+              setPage(1);
+            }}
+            onPage={setPage}
+            onAdd={() => setAdding(true)}
+          />
+        </div>
+      </div>
+      {adding && <AddToCampaignModal open onClose={() => setAdding(false)} campaignId={c.id} />}
+    </div>
+  );
+}
+
+function CampaignEditor({ campaign, editable }: { campaign: CampaignDetail; editable: boolean }) {
+  const { canEdit } = usePermissions();
+  const { data: senders = [] } = useGetSendersQuery();
+  const { data: templates = [] } = useGetTemplatesQuery();
+  const [name, setName] = useState(campaign.name);
+  const [senderId, setSenderId] = useState(campaign.senderId ?? '');
+  const [aiBrief, setAiBrief] = useState(campaign.aiBrief ?? '');
+  const initialSchedule = {
+    sendDays: campaign.sendDays,
+    sendFrom: campaign.sendFrom,
+    sendTo: campaign.sendTo,
+    timezone: campaign.timezone,
+    startAt: campaign.startAt,
+  };
+  const [schedule, setSchedule] = useState(initialSchedule);
+  const [steps, setSteps] = useState<StepDraft[]>(() => stripIds(campaign.steps));
+  const [update, { isLoading: saving }] = useUpdateCampaignMutation();
+  const [previewFor, setPreviewFor] = useState<number | null>(null);
+  const running = campaign.status === 'ACTIVE';
+  const stepsLocked = !editable || running || campaign.status === 'COMPLETED';
+  const usable = senders.filter((s) => canEdit(s.ownerId) || s.id === campaign.senderId);
+  const usesAi = steps.some((s) => s.aiPersonalize);
+
+  const dirty = useMemo(
+    () =>
+      name !== campaign.name ||
+      senderId !== (campaign.senderId ?? '') ||
+      aiBrief !== (campaign.aiBrief ?? '') ||
+      JSON.stringify(schedule) !== JSON.stringify(initialSchedule) ||
+      JSON.stringify(steps) !== JSON.stringify(stripIds(campaign.steps)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [name, senderId, aiBrief, steps, schedule, campaign],
+  );
+
+  const setStep = (i: number, patch: Partial<StepDraft>) => setSteps((all) => all.map((s, j) => (j === i ? { ...s, ...patch } : s)));
+  const move = (i: number, d: -1 | 1) =>
+    setSteps((all) => {
+      const next = [...all];
+      [next[i], next[i + d]] = [next[i + d]!, next[i]!];
+      return next;
+    });
+  const addStep = (channel: StepDraft['channel']) =>
+    setSteps((all) => [
+      ...all,
+      channel === 'EMAIL'
+        ? {
+            channel,
+            linkedinKind: null,
+            delayDays: all.length ? 3 : 0,
+            subject: 'Re: quick question, {{firstName}}',
+            body: 'Hi {{firstName|there}},\n\n\n\n{{senderName}}',
+            aiPersonalize: false,
+          }
+        : { channel, linkedinKind: 'CONNECT', delayDays: all.length ? 2 : 0, subject: null, body: 'Hi {{firstName}}, ', aiPersonalize: true },
+    ]);
+
+  const save = async () => {
+    try {
+      await update({
+        id: campaign.id,
+        name: name.trim(),
+        senderId: senderId || null,
+        aiBrief: aiBrief.trim() || null,
+        ...schedule,
+        ...(stepsLocked ? {} : { steps }),
+      }).unwrap();
+      toast.success('Campaign saved');
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    }
+  };
+
+  let day = 0;
+  return (
+    <div className="card p-5">
+      <div className="mb-4 flex items-center justify-between gap-2">
+        <h2 className="font-semibold text-slate-900">Setup</h2>
+        {editable && (
+          <button className="btn-primary btn-sm" disabled={!dirty || saving} onClick={save}>
+            {saving ? <Spinner /> : <Save className="h-4 w-4" />} Save changes
+          </button>
+        )}
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Campaign name" htmlFor="ce-name">
+          <input id="ce-name" className="input" value={name} disabled={!editable} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        <Field label="Send emails from" htmlFor="ce-sender" hint={usable.length ? undefined : 'Connect a mailbox in Email setup first.'}>
+          <select id="ce-sender" className="input" value={senderId} disabled={!editable} onChange={(e) => setSenderId(e.target.value)}>
+            <option value="">Choose a mailbox…</option>
+            {usable.map((s) => (
+              <option key={s.id} value={s.id} disabled={!s.active}>
+                {s.label} ({s.fromEmail}){!s.active ? ' – off' : ''}
+              </option>
+            ))}
+          </select>
+        </Field>
+      </div>
+      <div className="mt-4">
+        <Field
+          label={usesAi ? 'Brief for the AI (used by every AI step)' : 'Brief for the AI (optional)'}
+          htmlFor="ce-brief"
+          hint="What you sell, who it's for, the offer and the call to action. The AI only uses facts from here and the CRM."
+        >
+          <textarea
+            id="ce-brief"
+            className="input"
+            rows={3}
+            value={aiBrief}
+            disabled={!editable}
+            onChange={(e) => setAiBrief(e.target.value)}
+            maxLength={5000}
+          />
+        </Field>
+      </div>
+
+      <h3 className="mb-2 mt-6 text-sm font-semibold text-slate-900">When to send</h3>
+      <ScheduleFields value={schedule} onChange={setSchedule} disabled={!editable} />
+
+      <h3 className="mb-2 mt-6 text-sm font-semibold text-slate-900">Steps</h3>
+      {running && editable && <p className="mb-3 rounded-md bg-amber-50 p-2 text-xs text-amber-800">Pause the campaign to change its steps.</p>}
+      <ol className="space-y-4">
+        {steps.map((step, i) => {
+          day += step.delayDays;
+          const isEmail = step.channel === 'EMAIL';
+          return (
+            <li key={i} className="rounded-lg border border-slate-200">
+              <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 bg-slate-50 px-3 py-2 text-sm">
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white text-xs font-semibold ring-1 ring-slate-200">
+                  {i + 1}
+                </span>
+                {isEmail ? <Mail className="h-4 w-4 text-brand-700" /> : <Linkedin className="h-4 w-4 text-sky-700" />}
+                <span className="font-medium">
+                  {isEmail ? 'Email' : step.linkedinKind === 'CONNECT' ? 'LinkedIn connection note' : 'LinkedIn message'}
+                </span>
+                <span className="text-slate-500">· day {day + 1}</span>
+                {!stepsLocked && (
+                  <span className="ml-auto flex items-center gap-1">
+                    <button className="btn-ghost btn-sm" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Move step up">
+                      <ArrowUp className="h-4 w-4" />
+                    </button>
+                    <button className="btn-ghost btn-sm" disabled={i === steps.length - 1} onClick={() => move(i, 1)} aria-label="Move step down">
+                      <ArrowDown className="h-4 w-4" />
+                    </button>
+                    <button className="btn-ghost btn-sm" onClick={() => setSteps((all) => all.filter((_, j) => j !== i))} aria-label="Remove step">
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </span>
+                )}
+              </div>
+              <div className="space-y-3 p-3">
+                <div className="flex flex-wrap items-end gap-3">
+                  <Field label={i === 0 ? 'Wait before sending' : 'Wait after previous step'} htmlFor={`st-delay-${i}`}>
+                    <div className="flex items-center gap-2">
+                      <input
+                        id={`st-delay-${i}`}
+                        type="number"
+                        min={0}
+                        max={90}
+                        className="input w-20"
+                        value={step.delayDays}
+                        disabled={stepsLocked}
+                        onChange={(e) => setStep(i, { delayDays: Math.max(0, Math.min(90, Number(e.target.value) || 0)) })}
+                      />
+                      <span className="text-sm text-slate-500">days</span>
+                    </div>
+                  </Field>
+                  {!isEmail && (
+                    <Field label="Type" htmlFor={`st-kind-${i}`}>
+                      <select
+                        id={`st-kind-${i}`}
+                        className="input"
+                        value={step.linkedinKind ?? 'MESSAGE'}
+                        disabled={stepsLocked}
+                        onChange={(e) => setStep(i, { linkedinKind: e.target.value as 'CONNECT' | 'MESSAGE' })}
+                      >
+                        <option value="CONNECT">Connection note</option>
+                        <option value="MESSAGE">Message</option>
+                      </select>
+                    </Field>
+                  )}
+                  {!stepsLocked && (
+                    <select
+                      className="input w-auto"
+                      value=""
+                      aria-label="Use a template"
+                      onChange={(e) => {
+                        const t =
+                          templates.find((x) => x.id === e.target.value) ?? templateLibrary.find((x) => 'lib:' + x.key === e.target.value);
+                        if (t) setStep(i, { body: t.body, ...(isEmail && t.subject ? { subject: t.subject } : {}) });
+                      }}
+                    >
+                      <option value="">Use a template…</option>
+                      {templates.some((t) => t.channel === step.channel) && (
+                        <optgroup label="Your templates">
+                          {templates
+                            .filter((t) => t.channel === step.channel)
+                            .map((t) => (
+                              <option key={t.id} value={t.id}>
+                                {t.name}
+                              </option>
+                            ))}
+                        </optgroup>
+                      )}
+                      <optgroup label="Ready-made">
+                        {templateLibrary
+                          .filter((t) => t.channel === step.channel)
+                          .map((t) => (
+                            <option key={t.key} value={'lib:' + t.key}>
+                              {t.name}
+                            </option>
+                          ))}
+                      </optgroup>
+                    </select>
+                  )}
+                </div>
+                {isEmail && (
+                  <Field label="Subject" htmlFor={`st-subject-${i}`}>
+                    <input
+                      id={`st-subject-${i}`}
+                      className="input"
+                      value={step.subject ?? ''}
+                      disabled={stepsLocked}
+                      placeholder={step.aiPersonalize ? 'Leave empty to let the AI write it' : ''}
+                      onChange={(e) => setStep(i, { subject: e.target.value })}
+                    />
+                  </Field>
+                )}
+                <MessageEditor
+                  value={step.body}
+                  onChange={(v) => setStep(i, { body: v })}
+                  disabled={stepsLocked}
+                  rows={isEmail ? 7 : 4}
+                  limit={!isEmail && step.linkedinKind === 'CONNECT' && !step.aiPersonalize ? CONNECT_NOTE_LIMIT : undefined}
+                />
+                {isEmail && (
+                  <StepAttachments value={step.attachments ?? []} onChange={(v) => setStep(i, { attachments: v })} disabled={stepsLocked} />
+                )}
+                {placeholdersIn(isEmail ? step.subject : null, step.body).length > 0 && (
+                  <PlaceholderNote items={placeholdersIn(isEmail ? step.subject : null, step.body)} />
+                )}
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={step.aiPersonalize}
+                      disabled={stepsLocked}
+                      onChange={(e) => setStep(i, { aiPersonalize: e.target.checked })}
+                    />
+                    <Sparkles className="h-4 w-4 text-brand-700" /> Personalise for each contact with AI
+                  </label>
+                  <button className="btn-ghost btn-sm ml-auto" onClick={() => setPreviewFor(i)}>
+                    <Eye className="h-4 w-4" /> Preview
+                  </button>
+                </div>
+                {!isEmail && (
+                  <p className="text-xs text-slate-500">
+                    LinkedIn steps go to the contact owner's LinkedIn queue to send by hand. Contacts without a LinkedIn link skip this step.
+                  </p>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+      {!stepsLocked && steps.length < 10 && (
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button className="btn-secondary btn-sm" onClick={() => addStep('EMAIL')}>
+            <Plus className="h-4 w-4" /> Email step
+          </button>
+          <button className="btn-secondary btn-sm" onClick={() => addStep('LINKEDIN')}>
+            <Plus className="h-4 w-4" /> LinkedIn step
+          </button>
+        </div>
+      )}
+      <p className="mt-4 text-xs text-slate-500">
+        Everyone gets the steps in order. A contact gets no more steps once you mark them as replied, they unsubscribe, or you stop them. Every
+        email includes an unsubscribe link.
+      </p>
+      {previewFor !== null && steps[previewFor] && (
+        <PreviewModal campaignId={campaign.id} stepIndex={previewFor} step={steps[previewFor]} onClose={() => setPreviewFor(null)} />
+      )}
+    </div>
+  );
+}
+
+function PreviewModal({ campaignId, stepIndex, step, onClose }: { campaignId: string; stepIndex: number; step: StepDraft; onClose: () => void }) {
+  const [contact, setContact] = useState<{ id: string | null; label: string | null }>({ id: null, label: null });
+  const [preview, { data, isLoading, reset }] = usePreviewStepMutation();
+  useEffect(() => {
+    if (!contact.id) return;
+    reset();
+    preview({ id: campaignId, contactId: contact.id, stepIndex, step })
+      .unwrap()
+      .catch((e) => toast.error(getErrorMessage(e)));
+    // Only re-run when a different contact is picked.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contact.id]);
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      size="lg"
+      title={`Preview step ${stepIndex + 1}`}
+      description={step.aiPersonalize ? 'The AI writes a version for the contact you pick (this uses the AI).' : 'Fields filled in for the contact you pick.'}
+    >
+      <div className="space-y-4">
+        <Field label="Preview for" htmlFor="pv-contact">
+          <ContactPicker id="pv-contact" value={contact.id} valueLabel={contact.label} onChange={(id, label) => setContact({ id, label })} />
+        </Field>
+        {isLoading && (
+          <p className="flex items-center gap-2 text-sm text-slate-500">
+            <Spinner /> {step.aiPersonalize ? 'AI is writing…' : 'Loading…'}
+          </p>
+        )}
+        {data && (
+          <div className="rounded-lg border border-slate-200 p-4 text-sm">
+            {data.subject && (
+              <p className="mb-3 border-b border-slate-100 pb-2">
+                <span className="text-slate-500">Subject:</span> <span className="font-medium">{data.subject}</span>
+              </p>
+            )}
+            <p className="whitespace-pre-line text-slate-800">{data.body}</p>
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+function Enrollments({
+  campaign,
+  editable,
+  status,
+  setStatus,
+  onPage,
+  onAdd,
+}: {
+  campaign: CampaignDetail;
+  editable: boolean;
+  status: EnrollmentStatus | '';
+  setStatus: (s: EnrollmentStatus | '') => void;
+  onPage: (p: number) => void;
+  onAdd: () => void;
+}) {
+  const [setEnrollment] = useSetEnrollmentStatusMutation();
+  const [remove] = useRemoveEnrollmentMutation();
+  const { data, meta } = campaign.enrollments;
+  const total = campaign.steps.length;
+  const act = async (p: Promise<unknown>) => {
+    try {
+      await p;
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    }
+  };
+  return (
+    <div className="card overflow-hidden">
+      <div className="flex items-center justify-between gap-2 border-b border-slate-100 p-4">
+        <h2 className="font-semibold text-slate-900">Contacts</h2>
+        <select className="input w-auto" value={status} onChange={(e) => setStatus(e.target.value as EnrollmentStatus | '')} aria-label="Status">
+          <option value="">All ({campaign.stats.enrolled})</option>
+          {Object.entries(enrollmentLabels).map(([k, v]) => (
+            <option key={k} value={k}>
+              {v}
+            </option>
+          ))}
+        </select>
+      </div>
+      {!data.length ? (
+        <EmptyState
+          icon={Users}
+          title={status ? 'No contacts with this status' : 'No contacts yet'}
+          description={status ? undefined : 'Add contacts here, or tick them on the Contacts page and choose "Add to email campaign".'}
+          action={
+            !status && editable && campaign.status !== 'COMPLETED' ? (
+              <button className="btn-primary" onClick={onAdd}>
+                <UserPlus className="h-4 w-4" /> Add contacts
+              </button>
+            ) : undefined
+          }
+        />
+      ) : (
+        <>
+          <ul className="table-scroll-box divide-y divide-slate-100">
+            {data.map((e) => (
+              <li key={e.id} className="p-3 text-sm">
+                <div className="flex items-start gap-2">
+                  <div className="min-w-0 flex-1">
+                    <Link to={`/contacts/${e.contact.id}`} className="font-medium text-slate-900 hover:underline">
+                      {personName(e.contact)}
+                    </Link>
+                    <p className="truncate text-xs text-slate-500">
+                      {[e.contact.email ?? 'no email', e.contact.company?.name].filter(Boolean).join(' · ')}
+                    </p>
+                  </div>
+                  <EnrollmentBadge status={e.status} />
+                </div>
+                <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+                  <span>
+                    Step {Math.min(e.stepIndex + (e.status === 'ACTIVE' ? 1 : 0), total)} of {total}
+                  </span>
+                  {e.status === 'ACTIVE' && e.nextRunAt && campaign.status === 'ACTIVE' && <span>next {formatDue(e.nextRunAt).toLowerCase()}</span>}
+                  {e.lastEmail && (
+                    <span className={cn(e.lastEmail.clickedAt ? 'text-brand-700' : e.lastEmail.openedAt ? 'text-sky-700' : '')}>
+                      {e.lastEmail.status === 'FAILED'
+                        ? 'last email failed'
+                        : e.lastEmail.clickedAt
+                          ? 'clicked'
+                          : e.lastEmail.openedAt
+                            ? 'opened'
+                            : 'not opened yet'}
+                    </span>
+                  )}
+                  {editable && (
+                    <span className="ml-auto flex gap-1">
+                      {e.status === 'ACTIVE' || e.status === 'COMPLETED' ? (
+                        <>
+                          <button
+                            className="btn-ghost btn-sm"
+                            onClick={() => act(setEnrollment({ id: campaign.id, enrollmentId: e.id, status: 'REPLIED' }).unwrap())}
+                          >
+                            <Reply className="h-3.5 w-3.5" /> Replied
+                          </button>
+                          {e.status === 'ACTIVE' && (
+                            <button
+                              className="btn-ghost btn-sm"
+                              onClick={() => act(setEnrollment({ id: campaign.id, enrollmentId: e.id, status: 'STOPPED' }).unwrap())}
+                            >
+                              Stop
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        e.status !== 'UNSUBSCRIBED' && (
+                          <button
+                            className="btn-ghost btn-sm"
+                            onClick={() => act(setEnrollment({ id: campaign.id, enrollmentId: e.id, status: 'ACTIVE' }).unwrap())}
+                          >
+                            Resume
+                          </button>
+                        )
+                      )}
+                      <button
+                        className="btn-ghost btn-sm"
+                        aria-label="Remove from campaign"
+                        onClick={() => act(remove({ id: campaign.id, enrollmentId: e.id }).unwrap())}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </span>
+                  )}
+                </div>
+                {e.lastError && <p className="mt-1 text-xs text-amber-700">{e.lastError}</p>}
+              </li>
+            ))}
+          </ul>
+          <Pagination meta={meta} onPage={onPage} />
+        </>
+      )}
+    </div>
+  );
+}

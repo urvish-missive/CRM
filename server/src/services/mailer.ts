@@ -1,67 +1,59 @@
-import nodemailer, { type SendMailOptions, type Transporter } from 'nodemailer';
+import nodemailer, { type Transporter } from 'nodemailer';
 import type { SenderAccount } from '@prisma/client';
-import { env } from '../config/env.js';
 import { decrypt } from '../lib/crypto.js';
-
-let defaultTransporter: Transporter | null = null;
-/** One pooled transport per connected sender account, rebuilt when the account is edited. */
-const senderTransports = new Map<string, { version: number; transporter: Transporter }>();
-
-function getDefaultTransporter(): Transporter {
-  if (!defaultTransporter) {
-    defaultTransporter = nodemailer.createTransport({
-      host: env.SMTP_HOST,
-      port: env.SMTP_PORT,
-      secure: env.SMTP_SECURE,
-      pool: true,
-      maxConnections: 5,
-      auth: env.SMTP_USER ? { user: env.SMTP_USER, pass: env.SMTP_PASS ?? '' } : undefined,
-    });
-  }
-  return defaultTransporter;
-}
 
 type SmtpSettings = Pick<SenderAccount, 'host' | 'port' | 'secure' | 'username' | 'passwordEnc'>;
 
-export function createSenderTransport(sender: SmtpSettings, pooled = true): Transporter {
-  const base = {
+/** One pooled connection per mailbox, rebuilt when the mailbox's settings change. */
+const pool = new Map<string, { version: number; transporter: Transporter }>();
+
+export function createTransport(sender: SmtpSettings, pooled = false): Transporter {
+  return nodemailer.createTransport({
     host: sender.host,
     port: sender.port,
     secure: sender.secure,
     connectionTimeout: 15_000,
     greetingTimeout: 15_000,
-    auth: sender.username
-      ? { user: sender.username, pass: sender.passwordEnc ? decrypt(sender.passwordEnc) : '' }
-      : undefined,
-  };
-  return pooled
-    ? nodemailer.createTransport({ ...base, pool: true, maxConnections: 3 })
-    : nodemailer.createTransport(base);
+    ...(pooled ? { pool: true, maxConnections: 2 } : {}),
+    auth: sender.username ? { user: sender.username, pass: sender.passwordEnc ? decrypt(sender.passwordEnc) : '' } : undefined,
+  });
 }
 
-export function getTransporter(sender?: SenderAccount | null): Transporter {
-  if (!sender) return getDefaultTransporter();
+export function transportFor(sender: SenderAccount): Transporter {
   const version = sender.updatedAt.getTime();
-  const cached = senderTransports.get(sender.id);
-  if (cached && cached.version === version) return cached.transporter;
+  const cached = pool.get(sender.id);
+  if (cached?.version === version) return cached.transporter;
   cached?.transporter.close();
-  const transporter = createSenderTransport(sender);
-  senderTransports.set(sender.id, { version, transporter });
+  const transporter = createTransport(sender, true);
+  pool.set(sender.id, { version, transporter });
   return transporter;
 }
 
-/** From address for a message: campaign override > connected sender account > env default. */
-export function resolveFrom(sender?: SenderAccount | null, overrideName?: string | null, overrideEmail?: string | null) {
-  return {
-    name: overrideName || sender?.fromName || env.MAIL_FROM_NAME,
-    address: overrideEmail || sender?.fromEmail || env.MAIL_FROM_EMAIL,
-  };
+export interface OutgoingEmail {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+  unsubscribeUrl?: string;
+  attachments?: { filename: string; content: Buffer; contentType: string; cid?: string }[];
 }
 
-export async function sendMail(options: SendMailOptions, sender?: SenderAccount | null) {
-  return getTransporter(sender).sendMail({
-    from: resolveFrom(sender),
-    ...(sender?.replyTo ? { replyTo: sender.replyTo } : {}),
-    ...options,
+export async function sendEmail(sender: SenderAccount, mail: OutgoingEmail) {
+  return transportFor(sender).sendMail({
+    from: { name: sender.fromName, address: sender.fromEmail },
+    ...(sender.replyTo ? { replyTo: sender.replyTo } : {}),
+    to: mail.to,
+    subject: mail.subject,
+    html: mail.html,
+    text: mail.text,
+    ...(mail.attachments?.length ? { attachments: mail.attachments } : {}),
+    ...(mail.unsubscribeUrl
+      ? {
+          headers: {
+            'List-Unsubscribe': `<${mail.unsubscribeUrl}>`,
+            'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+          },
+        }
+      : {}),
   });
 }

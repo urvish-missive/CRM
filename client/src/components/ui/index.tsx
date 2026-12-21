@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, Loader2, type LucideIcon } from 'lucide-react';
-import { cn, formatNumber } from '@/lib/utils';
-import type { PageMeta } from '@/types';
+import { cn, formatNumber, lifecycleHelp, lifecycleLabels } from '@/lib/utils';
+import type { LifecycleStage, PageMeta } from '@/types';
 
 export { Modal } from './Modal';
 
@@ -105,30 +105,70 @@ export function Badge({ tone = 'gray', children, className }: { tone?: Tone; chi
   );
 }
 
-const statusTones: Record<string, Tone> = {
-  SUBSCRIBED: 'green',
-  UNSUBSCRIBED: 'gray',
-  BOUNCED: 'red',
-  DRAFT: 'gray',
-  SCHEDULED: 'violet',
-  SENDING: 'blue',
-  PAUSED: 'amber',
-  SENT: 'green',
-  FAILED: 'red',
-  ACTIVE: 'green',
-  RUNNING: 'blue',
-  COMPLETED: 'green',
-  CANCELLED: 'gray',
-  QUEUED: 'gray',
+export function Avatar({ name, className }: { name: string; className?: string }) {
+  return (
+    <span
+      title={name}
+      className={cn(
+        'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-100 text-[10px] font-semibold text-brand-800',
+        className,
+      )}
+    >
+      {name
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((p) => p[0]!.toUpperCase())
+        .join('')}
+    </span>
+  );
+}
+
+/** Owner name with avatar, or a muted dash when nobody owns the record. */
+export function OwnerCell({ owner }: { owner: { name: string } | null | undefined }) {
+  if (!owner) return <span className="text-slate-400">Unassigned</span>;
+  return (
+    <span className="inline-flex items-center gap-2">
+      <Avatar name={owner.name} />
+      <span className="truncate">{owner.name}</span>
+    </span>
+  );
+}
+
+/** Stage colours, used by both the badges and the stage dropdown in tables. */
+export const lifecycleSelectClass: Record<LifecycleStage, string> = {
+  NEW_LEAD: 'border-sky-300 bg-sky-50 text-sky-800',
+  NOT_CONTACTED: 'border-slate-300 bg-slate-50 text-slate-800',
+  CONTACTED: 'border-blue-300 bg-blue-50 text-blue-800',
+  FOLLOW_UP_PENDING: 'border-amber-300 bg-amber-50 text-amber-800',
+  RESPONDED: 'border-teal-300 bg-teal-50 text-teal-800',
+  INTERESTED: 'border-cyan-300 bg-cyan-50 text-cyan-800',
+  MEETING_SCHEDULED: 'border-violet-300 bg-violet-50 text-violet-800',
+  PROPOSAL_SENT: 'border-purple-300 bg-purple-50 text-purple-800',
+  NEGOTIATION: 'border-orange-300 bg-orange-50 text-orange-800',
+  CONVERTED_WON: 'border-emerald-300 bg-emerald-50 text-emerald-800',
+  NOT_INTERESTED: 'border-rose-300 bg-rose-50 text-rose-800',
+  NO_RESPONSE: 'border-stone-300 bg-stone-50 text-stone-800',
+  ON_HOLD: 'border-yellow-300 bg-yellow-50 text-yellow-800',
+  LOST_NOT_CONVERTED: 'border-red-300 bg-red-50 text-red-800',
+  DISQUALIFIED: 'border-zinc-300 bg-zinc-50 text-zinc-800',
 };
 
-export function StatusBadge({ status }: { status: string }) {
+export function LifecycleBadge({ stage }: { stage: LifecycleStage }) {
   return (
-    <Badge tone={statusTones[status] ?? 'gray'}>
-      {(status === 'SENDING' || status === 'RUNNING') && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" />}
-      {status === 'ACTIVE' ? 'Live' : status.charAt(0) + status.slice(1).toLowerCase()}
-    </Badge>
+    <span
+      title={lifecycleHelp[stage]}
+      className={cn('inline-flex items-center whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-medium', lifecycleSelectClass[stage])}
+    >
+      {lifecycleLabels[stage] ?? stage}
+    </span>
   );
+}
+
+/** Stage name coloured by whether it is open, won or lost. */
+export function StageBadge({ stage }: { stage: { name: string; kind: string } }) {
+  const tone: Tone = stage.kind === 'WON' ? 'green' : stage.kind === 'LOST' ? 'red' : 'teal';
+  return <Badge tone={tone}>{stage.name}</Badge>;
 }
 
 export function StatCard({
@@ -179,6 +219,18 @@ export function Pagination({ meta, onPage }: { meta: PageMeta; onPage: (page: nu
           <ChevronRight className="h-4 w-4" />
         </button>
       </div>
+    </div>
+  );
+}
+
+/** A labelled value in a details sidebar. */
+export function Detail({ label, icon: Icon, children }: { label: string; icon?: LucideIcon; children: ReactNode }) {
+  return (
+    <div>
+      <p className="mb-0.5 flex items-center gap-1 text-xs font-medium uppercase tracking-wide text-slate-400">
+        {Icon && <Icon className="h-3 w-3" />} {label}
+      </p>
+      <div className="text-slate-800">{children}</div>
     </div>
   );
 }

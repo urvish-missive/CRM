@@ -1,12 +1,15 @@
 import { api } from '@/app/api';
-import type { AiDraft, AiGenerateInput } from '@/types';
+import type { AiWriteInput } from '@/types';
 
 export const aiApi = api.injectEndpoints({
   endpoints: (build) => ({
-    generateEmail: build.mutation<AiDraft, AiGenerateInput>({
-      query: (body) => ({ url: '/ai/generate', method: 'POST', body, timeout: 180_000 }),
+    getAiStatus: build.query<{ keyConfigured: boolean; model: string }, void>({
+      query: () => '/ai/status',
+    }),
+    writeWithAi: build.mutation<{ subject: string; body: string }, AiWriteInput>({
+      query: (body) => ({ url: '/ai/write', method: 'POST', body }),
     }),
   }),
 });
 
-export const { useGenerateEmailMutation } = aiApi;
+export const { useGetAiStatusQuery, useWriteWithAiMutation } = aiApi;

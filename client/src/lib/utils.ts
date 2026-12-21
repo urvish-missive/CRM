@@ -1,6 +1,7 @@
 import { clsx, type ClassValue } from 'clsx';
 import type { FetchBaseQueryError } from '@reduxjs/toolkit/query';
 import type { SerializedError } from '@reduxjs/toolkit';
+import type { ActivityType, LifecycleStage, Role } from '@/types';
 
 export const cn = (...inputs: ClassValue[]) => clsx(inputs);
 
@@ -32,22 +33,121 @@ export const formatDate = (iso: string | null | undefined, withTime = true) =>
       }).format(new Date(iso))
     : '—';
 
+/** "Today 3:00 PM", "Tomorrow", "Mon 12 Jan" — for due dates. */
+export function formatDue(iso: string) {
+  const d = new Date(iso);
+  const today = startOfToday();
+  const day = new Date(d);
+  day.setHours(0, 0, 0, 0);
+  const diff = Math.round((day.getTime() - today.getTime()) / 86400000);
+  const time = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' }).format(d);
+  if (diff === 0) return `Today ${time}`;
+  if (diff === 1) return `Tomorrow ${time}`;
+  if (diff === -1) return `Yesterday ${time}`;
+  return new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short' }).format(d);
+}
+
+/** "3 days ago", "in 2 hours". */
+export function timeAgo(iso: string) {
+  const diff = new Date(iso).getTime() - Date.now();
+  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+  const abs = Math.abs(diff);
+  if (abs < 60_000) return 'just now';
+  if (abs < 3_600_000) return rtf.format(Math.round(diff / 60_000), 'minute');
+  if (abs < 86_400_000) return rtf.format(Math.round(diff / 3_600_000), 'hour');
+  if (abs < 30 * 86_400_000) return rtf.format(Math.round(diff / 86_400_000), 'day');
+  return formatDate(iso, false);
+}
+
+export const startOfToday = () => {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return d;
+};
+
 export const formatNumber = (n: number) => new Intl.NumberFormat().format(n);
 
-export const formatPercent = (ratio: number) =>
-  `${(ratio * 100).toFixed(ratio > 0 && ratio < 0.1 ? 1 : 0)}%`;
+export const formatPercent = (ratio: number | null | undefined) =>
+  ratio === null || ratio === undefined ? '—' : `${(ratio * 100).toFixed(ratio > 0 && ratio < 0.1 ? 1 : 0)}%`;
 
-export const contactName = (c: { firstName: string | null; lastName: string | null }) =>
+export function formatMoney(value: number, currency = 'USD', compact = false) {
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: 'currency',
+      currency,
+      maximumFractionDigits: compact || Number.isInteger(value) ? 0 : 2,
+      ...(compact && value >= 10000 ? { notation: 'compact' } : {}),
+    }).format(value);
+  } catch {
+    return `${currency} ${formatNumber(value)}`;
+  }
+}
+
+export const personName = (c: { firstName: string; lastName: string | null }) =>
   [c.firstName, c.lastName].filter(Boolean).join(' ');
 
-export function formatDelay(minutes: number): string {
-  if (minutes % 1440 === 0) return `${minutes / 1440} day${minutes === 1440 ? '' : 's'}`;
-  if (minutes % 60 === 0) return `${minutes / 60} hour${minutes === 60 ? '' : 's'}`;
-  return `${minutes} minute${minutes === 1 ? '' : 's'}`;
-}
+export const initials = (name: string) =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]!.toUpperCase())
+    .join('');
 
 /** Value for <input type="datetime-local"> in the user's timezone. */
 export function toLocalInputValue(date: Date) {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
+
+/** Value for <input type="date">. */
+export const toDateInputValue = (iso: string | null | undefined) => (iso ? toLocalInputValue(new Date(iso)).slice(0, 10) : '');
+
+export const roleLabels: Record<Role, string> = { ADMIN: 'Admin', MANAGER: 'Manager', REP: 'Sales rep' };
+
+/** Contact stages (lead status), in the order they are listed everywhere. */
+export const lifecycleLabels: Record<LifecycleStage, string> = {
+  NEW_LEAD: 'New Lead',
+  NOT_CONTACTED: 'Not Contacted',
+  CONTACTED: 'Contacted',
+  FOLLOW_UP_PENDING: 'Follow-up Pending',
+  RESPONDED: 'Responded',
+  INTERESTED: 'Interested',
+  MEETING_SCHEDULED: 'Meeting Scheduled',
+  PROPOSAL_SENT: 'Proposal Sent',
+  NEGOTIATION: 'Negotiation',
+  CONVERTED_WON: 'Converted – Won',
+  NOT_INTERESTED: 'Not Interested',
+  NO_RESPONSE: 'No Response',
+  ON_HOLD: 'On Hold',
+  LOST_NOT_CONVERTED: 'Lost – Not Converted',
+  DISQUALIFIED: 'Disqualified',
+};
+
+/** What each stage means, shown as a tooltip. */
+export const lifecycleHelp: Record<LifecycleStage, string> = {
+  NEW_LEAD: 'Newly identified prospect.',
+  NOT_CONTACTED: 'No outreach has been sent.',
+  CONTACTED: 'Initial email or LinkedIn outreach sent.',
+  FOLLOW_UP_PENDING: 'Waiting for the next follow-up.',
+  RESPONDED: 'Prospect has replied.',
+  INTERESTED: 'Prospect has shown interest.',
+  MEETING_SCHEDULED: 'Meeting or discovery call booked.',
+  PROPOSAL_SENT: 'Proposal or quotation shared.',
+  NEGOTIATION: 'Discussing pricing or scope.',
+  CONVERTED_WON: 'Successfully acquired as a client.',
+  NOT_INTERESTED: 'Prospect declined.',
+  NO_RESPONSE: 'No response after follow-ups.',
+  ON_HOLD: 'Opportunity temporarily paused.',
+  LOST_NOT_CONVERTED: 'Opportunity closed without a sale.',
+  DISQUALIFIED: 'Not a suitable prospect.',
+};
+
+export const activityLabels: Record<ActivityType, string> = {
+  NOTE: 'Note',
+  CALL: 'Call',
+  MEETING: 'Meeting',
+  EMAIL: 'Email',
+  TASK: 'Task',
+  LINKEDIN: 'LinkedIn',
+};

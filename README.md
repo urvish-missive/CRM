@@ -1,139 +1,127 @@
-# Email Automation (Mailflow)
+# Sales CRM
 
-A self-hosted email marketing and automation tool: contacts, lists, tags, HTML templates, campaigns that send
-once or automatically, with open, click and unsubscribe tracking.
+A self-hosted CRM for a sales team: one shared workspace with roles, companies, contacts, a drag-and-drop deal
+pipeline, calls/meetings/notes/tasks on every record, a sales dashboard, email campaigns, a LinkedIn outreach queue and
+an AI message writer.
+
+> This project used to be **Mailflow**, an email-automation app. That version is saved in Git under the tag
+> `mailflow-email-app` (`git checkout mailflow-email-app` to see it).
 
 ## Stack
 
 | Layer | Technology |
 | --- | --- |
-| Frontend | React 18, TypeScript, Vite, **Redux Toolkit**, **RTK Query**, React Router 7, React Hook Form + Zod, Tailwind CSS, Recharts, Sonner |
-| API | Node 20+, **Express 5**, TypeScript, Zod validation, JWT auth (bcrypt), Helmet, CORS, rate limiting, Pino logging |
-| Database | **MySQL 8** via **Prisma ORM** (migrations, typed queries) |
-| Jobs | **MySQL-backed job queue** (Prisma `Job` table): rate-limited sending, retries with exponential backoff, delayed (scheduled) jobs |
-| Email | Nodemailer (any SMTP: SES, SendGrid, Postmark, Mailgun…), Handlebars merge tags, html-to-text plain-text parts |
+| Frontend | React 18, TypeScript, Vite, Redux Toolkit + RTK Query, React Router 7, React Hook Form + Zod, Tailwind CSS, Recharts, Sonner |
+| API | Node 20+, Express 5, TypeScript, Zod validation, JWT auth (bcrypt), Helmet, CORS, rate limiting, Pino logging |
+| Database | MySQL 8 via Prisma ORM |
 
 ## Features
 
-- **Contacts**: CRUD, search and filters, custom attributes, tags, bulk actions, CSV import (header aliases such as `first_name` or `Email Address` are mapped automatically).
-- **Lists**: audiences for campaigns and triggers, with subscribed and total counts.
-- **Templates**: HTML editor with merge-tag shortcuts, a live server-rendered preview (desktop and mobile), and test sends.
-  The preview header looks like an inbox (From / To / Subject / preview text) and can render as any real contact.
-- **Template gallery**: 20 ready-made responsive designs. 12 are professional **full-width** designs: sections run edge to edge with no card
-  or border, in a restrained palette (white and light grey, one dark hero band, one accent colour, no gradients or emoji).
-  They cover product launch, limited-time offer, product showcase, Black Friday, webinar, welcome, editorial newsletter,
-  hospitality, product update, customer appreciation, program enrollment and property listing. The other 8 are classic boxed designs. Previews render with sample data,
-  full screen, on desktop or mobile. *Use template* copies one into your templates.
-- **AI email writer**: describe the topic, details, tone, length, audience, brand colour and call-to-action, and Claude writes
-  the subject, preview text and a table-based, inline-styled HTML email with merge tags and an unsubscribe link.
-  Available from Templates, the template editor and the campaign editor.
-- **Sender emails**: connect Gmail, Outlook/Microsoft 365, Zoho, SendGrid, Amazon SES, Mailgun, Brevo, Postmark or any SMTP
-  server. Connections are verified on save and can be test-sent. Passwords are encrypted (AES-256-GCM). Pick a default sender,
-  or choose one per campaign.
-- **Campaigns**: draft, send now, schedule, pause and resume, duplicate, plus live progress and per-recipient delivery and engagement.
-  **Drip sending** sends one email every N seconds, minutes or hours instead of all at once, with an estimated finish time.
-- **Attachments and media**: attach PDFs, photos, Office documents, spreadsheets, audio, video, CSV, calendar invites or zip
-  files to a campaign (sent with every email) or to a template (also sent with test emails, and copied into campaigns started from it). Up to 10 files,
-  10 MB each and 15 MB per email. The email editor can also upload and insert an image into the body, or a download link to
-  any file. Uploads are reused from **My files**.
-- **One kind of campaign, two ways to send.** Every campaign is written the same way. Choose **Send once** (to a list, now or
-  at a set time) or **Send automatically** (to each person when they join a list, get a tag or are added, after an optional
-  wait). Automatic campaigns are turned on and off; each person gets one at most once. For a series, make one automatic
-  campaign per email with different waits (for example 0, 2 and 7 days).
-- **Tracking**: open pixel, signed click redirects, and one-click unsubscribe (RFC 8058 `List-Unsubscribe-Post`). An unsubscribe footer is added automatically if a template has none.
-- **Dashboard**: 14-day send, open and click chart, rates, and recent campaigns.
+- **Workspace and roles.** Signing up creates a workspace for your company and makes you its **Admin**. Admins invite
+  teammates from **Team**: the app creates a one-time invite link (valid 7 days) for you to send them.
+  - **Admin**: everything, plus team, pipeline and workspace settings.
+  - **Manager**: sees and edits every record.
+  - **Sales rep**: sees every record, and edits the ones they own (or that nobody owns). Reps can only assign records to themselves.
+  - Admins can change roles and turn a person's access off. Their records stay and can be reassigned.
+- **Companies**: name, website, industry, size, location, owner. A company page shows its contacts, deals, open
+  pipeline value and all activity on the company, its contacts and its deals.
+- **Contacts**: owner, company, stage (15 lead statuses, from New Lead to Converted – Won or Lost), phone, job
+  title, source, LinkedIn profile. Search, filters, bulk change of stage or owner, and **import from Excel (.xlsx, every sheet) or CSV**. It recognises
+  common column names (Person name, Designation, Company website, Category, Mobile phone, LinkedIn profile or bare
+  LinkedIn id, ...), ignores placeholders such as NA or Not found, and matches existing contacts by email, then LinkedIn
+  profile, then name and company. Rows with only a company become companies. Outreach columns are kept: "LinkedIn
+  connection status" sets the contact's LinkedIn status (request sent / connected), a "Lead status" of Not interested
+  marks the contact **do not contact**, and email/follow-up dates go on the contact's timeline. Campaigns and the
+  LinkedIn queue skip do-not-contact people and never send a second connection request.
+- **Deals pipeline**: a Kanban board you drag deals across, plus a sortable table (open / won / lost / all). Each deal
+  has a value, expected close date, owner, company and contact. Moving a deal to Won or Lost closes it (and asks why
+  it was lost); moving it back reopens it. Admins edit the stages and their win probability in **Settings**.
+- **Activities and tasks**: log notes, calls, meetings and emails on a contact, company or deal, or schedule them as
+  to-dos with a due date and an assignee. **Tasks** lists overdue / today / upcoming work for you or anyone on the
+  team; the sidebar shows how many are due.
+- **Dashboard**: won revenue, open pipeline (and probability-weighted value), win rate, average deal size and
+  days to close, for this month, quarter or year; won-by-month and forecast-by-month chart; pipeline by stage;
+  team leaderboard. Filter it to one rep.
+
+- **Email campaigns** (`/email`): one email or a sequence of steps (email, or LinkedIn tasks) with a wait in days
+  before each. Sent from a rep's own mailbox over SMTP, with merge fields (`{{firstName|there}}`), optional AI
+  personalisation per contact, open and click tracking, and an unsubscribe link in every email. Mark a contact as
+  replied to stop their sequence (replies are not detected automatically). Add contacts from inside a campaign or by
+  ticking them on **Contacts**.
+- **Email setup** (`/email/setup`): connect mailboxes (presets for Gmail, Microsoft 365, Hostinger and Zoho; passwords
+  are stored encrypted), a daily sending limit per mailbox, a Test button, and reusable email and LinkedIn templates.
+- **LinkedIn outreach** (`/linkedin`): a queue of connection notes and messages for each rep. LinkedIn does not allow
+  apps to send messages for you, so the CRM writes them (with AI if you like) and each one is one click: **Copy & open
+  profile**, paste, send, then **Mark sent** (logged on the contact). Fill it from **Contacts** (tick contacts →
+  "Add to LinkedIn queue") or from LinkedIn steps in a campaign.
+- **AI writer**: "Write with AI" on a contact writes an email, connection note or LinkedIn message from what the CRM
+  knows about the person. Needs an Anthropic API key (see below).
 
 ## Quick start
 
-Prerequisites: Node 20+ and a MySQL 8 database (Hostinger MySQL or local MySQL).
+Prerequisites: Node 20+ and a MySQL 8 database.
 
 ```powershell
-cd email-automation
 npm install
-Copy-Item server/.env.example server/.env   # set DATABASE_URL, secrets, and SMTP_*
-npm run db:deploy -w server                # applies Prisma migrations to your MySQL database
-npm run db:seed                            # optional demo data
+Copy-Item server/.env.example server/.env   # set DATABASE_URL and JWT_SECRET
+npm run db:deploy                          # creates the CRM tables
+npm run db:seed                            # optional demo workspace
 npm run dev                                # API on :5050, web app on :5173
 ```
 
-Open http://localhost:5173. The seed creates a local demo account: `demo@example.com` / `demo-password-123`.
+Open http://localhost:5173 and sign up, or sign in with a seeded demo user: `demo@example.com` (admin),
+`manager@example.com` (manager), `rep1@example.com` or `rep2@example.com` (reps). The password for all of them is in
+`server/prisma/seed.ts`.
 
-### AI writer setup
+### Moving an existing Mailflow database
 
-The AI writer calls Claude (`AI_MODEL`, default `claude-opus-5-5`). Give the API credentials on the machine running the server:
+The CRM uses a new set of tables and a single new migration (`20261217150000_crm_init`). A database that still has
+the old Mailflow tables will not accept it with `migrate deploy`. Point `DATABASE_URL` at a new, empty database
+(recommended), or, if you no longer need the old email data, reset the old one with
+`node prisma/with-env.mjs migrate reset` run inside the `server` folder (this **deletes all data** in that database).
 
-```powershell
-ant auth login      # browser sign-in to a Claude Console account, or set ANTHROPIC_API_KEY in server/.env
-```
+### Email, tracking and AI settings (server/.env)
 
-Restart the API afterwards. Without credentials, the rest of the app works and the AI button explains how to set it up.
-
-### Connecting a real sender
-
-Open **Sender emails → Connect sender**, pick the provider and enter your credentials. Gmail and Outlook need an
-**app password** (with 2-Step Verification on), not your normal password. To try it locally, use *Other SMTP server* with
-host `localhost`, port `1025`, SSL off and no username. That is Mailpit.
+| Variable | What it is for |
+| --- | --- |
+| `ENCRYPTION_KEY` | Required to save mailbox passwords. 64 hex characters: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
+| `TRACKING_SECRET` | Signs open/click/unsubscribe links (defaults to `JWT_SECRET`). |
+| `PUBLIC_API_URL` | Public address of the API, used in tracking and unsubscribe links. Must be reachable from the internet in production, or opens and clicks are not recorded. |
+| `ANTHROPIC_API_KEY` | Turns on the AI writer. Create one in the Claude Console. On your own computer you can run `ant auth login` instead. |
+| `AI_MODEL` | Defaults to `claude-opus-5-5`. |
+| `WORKER_ENABLED`, `WORKER_INTERVAL_SECONDS` | The background sender that runs campaign steps (on, every 30 s). |
 
 ## Project layout
 
 ```
-email-automation/
-├─ server/
-│  ├─ prisma/schema.prisma     data model
-│  ├─ prisma/seed.ts           demo data
-│  └─ src/
-│     ├─ app.ts                Express app (security middleware, routes)
-│     ├─ index.ts              API entry (also runs workers when RUN_WORKERS_IN_API=true)
-│     ├─ worker.ts             standalone worker entry
-│     ├─ modules/*             auth, contacts, tags, lists, templates, campaigns, automations, messages, senders, ai,
-│     │                        attachments, dashboard, tracking
-│     ├─ services/             render, tracking, delivery, campaign dispatch, automation engine, mailer, AI writer, default templates
-│     ├─ queues/ + workers/    MySQL-backed job queues and processors
-│     └─ lib/ + middleware/    prisma, logger, validation, errors, auth
-└─ client/
-   └─ src/
-      ├─ app/                  store, RTK Query base API, typed hooks
-      ├─ features/*            one folder per domain: API slice (injectEndpoints) + pages
-      ├─ components/           UI kit, layout, email editor
-      └─ types/                shared API types
+server/
+  prisma/schema.prisma      data model (CRM records, plus SenderAccount, EmailTemplate, Campaign, CampaignStep,
+                            CampaignEnrollment, EmailMessage, LinkedInOutreach)
+  prisma/seed.ts            demo data
+  src/lib/access.ts         role and ownership rules
+  src/modules/*             auth, team, workspace (settings + stages), companies, contacts, deals, activities,
+                            dashboard, email (senders, templates, campaigns, tracking), linkedin, ai
+  src/services/             mailer, merge fields, tracking links, AI writer, outreach worker
+client/src/
+  features/*                one folder per area: RTK Query slice + pages
+  components/pickers.tsx    owner, company, contact and stage pickers
+  hooks/usePermissions.ts   the same role rules, for showing and hiding actions
 ```
 
-## How sending works
+## Production (Hostinger Node.js)
 
-1. **Campaign send** sets the campaign to `SENDING` and enqueues a *dispatch* job (or a delayed job when scheduled).
-2. The dispatcher pages through the list in batches of 500 and creates one `EmailMessage` per subscribed contact.
-   A unique `(campaignId, contactId)` key makes this idempotent, so retries never double-send. Each message is enqueued for delivery.
-3. **Send workers** are rate-limited (`SEND_RATE_PER_SECOND`). Each one claims a message with a conditional update, renders it with
-   the contact's merge tags, rewrites links for click tracking, adds the open pixel and sends it over SMTP. Failures retry
-   4 times with exponential backoff.
-4. **Automatic campaigns**: when a contact is created, joins a list or gets a tag, every live campaign with that trigger
-   creates an `EmailMessage` for them (unique per campaign and contact) and queues it with the campaign's wait as the job
-   delay. Turning a campaign off holds its waiting emails; turning it on again queues them for their original times.
-   Older multi-step automations can be moved over once with `npm run convert:automations -w server`.
-5. A **maintenance job** runs every 5 minutes, recovers jobs whose worker restarted mid-run, cleans up old completed jobs, and re-enqueues messages stuck in `QUEUED`.
-6. **Drip campaigns** (`sendIntervalSeconds > 0`) give each message a `scheduledFor` time `interval` apart and enqueue it as a
-   delayed job. Pausing stops delivery; resuming re-spaces the remaining messages from the moment you resume.
-7. **Files** are stored under `UPLOAD_DIR` (default `server/uploads`, one folder per user) with an extension allowlist.
-   Images and download links in the body point at `/media/:id/:signature/:name`, an HMAC-signed public URL, so recipients
-   can open them without logging in. Deleting a file removes it from every campaign and template that uses it.
-8. **Senders**: each message records the sender account it goes out through. Workers keep one pooled SMTP connection
-   per sender, rebuilt when the account is edited. With no sender connected, the `SMTP_*` settings in `.env` are used.
+Set `NODE_ENV=production`, `DATABASE_URL`, a long random `JWT_SECRET`, and `CLIENT_URL` (your site's `https://`
+URL; invite links point there). For email campaigns also set `ENCRYPTION_KEY` and `PUBLIC_API_URL` (your site's
+`https://` URL), and `ANTHROPIC_API_KEY` for the AI writer. `npm run build` then `npm start`: the API serves the
+built web app and runs the campaign sender. Run a single instance of the app.
 
-## Hostinger Node.js & Production notes
+## Website forms (WordPress Contact Form 7)
 
-- Set `NODE_ENV=production`, `DATABASE_URL` (your Hostinger MySQL connection string), `RUN_WORKERS_IN_API=true`, and strong `JWT_SECRET`, `TRACKING_SECRET` and `ENCRYPTION_KEY` values in Hostinger hPanel Environment Variables (or `server/.env`). Changing `ENCRYPTION_KEY` later makes saved sender passwords unreadable, so you would have to re-enter them.
-- Set `PUBLIC_API_URL` and `CLIENT_URL` to your site's `https://` URL (tracking links and inserted images point at `PUBLIC_API_URL`).
-- Run `npm run build` (generates Prisma client, compiles `server/dist`, and builds `client/dist`), run `npm run db:deploy -w server`, and set the startup command/file to `npm start` (`node server/dist/index.js`). Express automatically serves `client/dist` in production.
-- Keep `UPLOAD_DIR` on persistent storage and back it up.
-- Use a real SMTP provider and authenticate your sending domain (SPF, DKIM, DMARC).
+Settings → Website forms → **Connect my website** creates a private form key, then **Download crm-forms.zip**
+gives a WordPress plugin with the CRM address and key built in. Install it under Plugins → Add New → Upload Plugin.
+Every Contact Form 7 submission then becomes a Lead contact (matched by email, so repeat senders aren't duplicated),
+with the message and any other fields saved as a note.
 
-## Scripts
-
-| Command | What it does |
-| --- | --- |
-| `npm run dev` | API (tsx watch) and Vite together |
-| `npm run build` | Compile the server and build the client |
-| `npm run typecheck` | Type-check both packages |
-| `npm run db:migrate` / `db:seed` | Prisma migrate dev / seed |
-| `npm run worker -w server` | Standalone worker (dev) |
-| `npm run db:studio -w server` | Prisma Studio |
+- Endpoint: `POST /api/inbound/forms`, header `X-CRM-Key: <form key>`, body `{ form, page, fields: { ... } }` (JSON or form-encoded).
+- The website must be able to reach the CRM, so this only works once the CRM is online with a public `PUBLIC_API_URL`.
+  Download the plugin again after changing the address.

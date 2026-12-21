@@ -11,7 +11,7 @@
       focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50;
   }
   .btn-primary {
-    @apply btn bg-brand-700 text-white hover:bg-brand-800;
+    @apply btn bg-gradient-to-r from-red-600 to-orange-700 text-white shadow-sm hover:from-red-700 hover:to-orange-800;
   }
   .btn-secondary {
     @apply btn border border-slate-300 bg-white text-slate-700 hover:bg-slate-50;
@@ -43,5 +43,36 @@
   }
   .table-base tbody tr {
     @apply hover:bg-slate-50/70;
+  }
+  /* The column header stays visible while the rows scroll under it. */
+  .table-base thead th {
+    @apply sticky top-0 z-10;
+    box-shadow: inset 0 -1px 0 theme('colors.slate.200');
+  }
+
+  /*
+   * List pages fill the window: the title, filters and page numbers stay put and only the table rows scroll.
+   * Height = window minus the main area's padding (and the mobile top bar). On very short windows the
+   * whole page scrolls instead of squeezing the table.
+   */
+  .page-fill {
+    @apply flex flex-col;
+    height: calc(100dvh - 6.5rem);
+    min-height: 28rem;
+  }
+  @media (min-width: 1024px) {
+    .page-fill {
+      height: calc(100dvh - 4rem);
+    }
+  }
+  .card-fill {
+    @apply flex min-h-0 flex-1 flex-col;
+  }
+  .table-scroll {
+    @apply min-h-0 flex-1 overflow-auto;
+  }
+  /* For a table with more content below it on the page. */
+  .table-scroll-box {
+    @apply max-h-[60vh] overflow-auto;
   }
 }

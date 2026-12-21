@@ -1,97 +1,94 @@
 import { Router } from 'express';
 import multer from 'multer';
-import { parse as parseCsv } from 'csv-parse/sync';
-import { ContactStatus, Prisma } from '@prisma/client';
+import { importContacts } from './import.js';
+import { LifecycleStage, Prisma, LinkedInStatus } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../../lib/prisma.js';
-import { idParam, pageMeta, paginate, paginationQuery, parse } from '../../lib/validate.js';
+import { idParam, optionalId, optionalText, pageMeta, paginate, paginationQuery, parse } from '../../lib/validate.js';
+import { normalizeLinkedInUrl } from '../../lib/linkedin.js';
+import { lookupLinkedIn } from '../../services/linkedin-lookup.js';
 import { badRequest, notFound } from '../../lib/errors.js';
-import { userId } from '../../middleware/auth.js';
-import { triggerAutomations } from '../../services/automation-engine.js';
-import {
-  addContactsToList,
-  addTagsToContacts,
-  assertListOwned,
-  cancelRunsForContacts,
-  contactInclude,
-  serializeContact,
-  setContactLists,
-  setContactTags,
-} from './contacts.service.js';
+import { assertCanEdit, assertLinks, canEditOwned, resolveOwner, userSummary } from '../../lib/access.js';
+import { currentUser } from '../../middleware/auth.js';
 
 const router = Router();
 
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024 },
-  fileFilter: (_req, file, cb) => cb(null, /csv|text|excel/i.test(file.mimetype) || /\.csv$/i.test(file.originalname)),
+  fileFilter: (_req, file, cb) =>
+    cb(null, /csv|text|excel|spreadsheet/i.test(file.mimetype) || /\.(csv|xlsx)$/i.test(file.originalname)),
 });
 
-const optionalText = (max: number) =>
-  z
-    .string()
-    .trim()
-    .max(max)
-    .nullish()
-    .transform((v) => (v ? v : null));
-
-const attributesSchema = z.record(z.string().max(50), z.union([z.string().max(500), z.number(), z.boolean()]));
+const email = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(191)
+  .nullish()
+  .transform((v) => (v === undefined ? undefined : v ? v : null))
+  .pipe(z.string().email('Enter a valid email').nullish());
 
 const contactBody = z.object({
-  email: z.string().trim().toLowerCase().email(),
-  firstName: optionalText(100),
+  firstName: z.string().trim().min(1, 'First name is required').max(100),
   lastName: optionalText(100),
-  company: optionalText(150),
-  attributes: attributesSchema.nullish(),
-  tags: z.array(z.string().trim().min(1).max(50)).max(50).optional(),
-  listIds: z.array(z.string().min(1)).max(100).optional(),
+  email,
+  phone: optionalText(50),
+  jobTitle: optionalText(120),
+  lifecycle: z.nativeEnum(LifecycleStage).optional(),
+  source: optionalText(100),
+  linkedinUrl: optionalText(500).transform((v, ctx) => {
+    if (v == null) return v;
+    const url = normalizeLinkedInUrl(v);
+    if (!url) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Enter a LinkedIn profile link, e.g. linkedin.com/in/jane-doe' });
+      return z.NEVER;
+    }
+    return url;
+  }),
+  linkedinStatus: z.nativeEnum(LinkedInStatus).optional(),
+  doNotContact: z.boolean().optional(),
+  notes: optionalText(10000),
+  companyId: optionalId,
+  ownerId: optionalId,
 });
-
-const updateBody = contactBody.partial().extend({ status: z.nativeEnum(ContactStatus).optional() });
 
 const listQuery = paginationQuery.extend({
-  status: z.nativeEnum(ContactStatus).optional(),
-  tagId: z.string().optional(),
-  listId: z.string().optional(),
+  lifecycle: z.nativeEnum(LifecycleStage).optional(),
+  ownerId: z.string().optional(),
+  companyId: z.string().optional(),
+  /** NONE / REQUESTED / CONNECTED, or "nolink" for contacts without a LinkedIn profile. */
+  linkedin: z.enum(['NONE', 'REQUESTED', 'CONNECTED', 'nolink']).optional(),
+  doNotContact: z.enum(['true', 'false']).optional(),
 });
 
-const bulkBody = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('delete'), ids: z.array(z.string()).min(1).max(1000) }),
-  z.object({ action: z.literal('unsubscribe'), ids: z.array(z.string()).min(1).max(1000) }),
-  z.object({ action: z.literal('resubscribe'), ids: z.array(z.string()).min(1).max(1000) }),
-  z.object({
-    action: z.literal('addTags'),
-    ids: z.array(z.string()).min(1).max(1000),
-    tags: z.array(z.string().trim().min(1).max(50)).min(1).max(20),
-  }),
-  z.object({ action: z.literal('addToList'), ids: z.array(z.string()).min(1).max(1000), listId: z.string().min(1) }),
-  z.object({
-    action: z.literal('removeFromList'),
-    ids: z.array(z.string()).min(1).max(1000),
-    listId: z.string().min(1),
-  }),
-]);
+const contactInclude = {
+  owner: userSummary,
+  company: { select: { id: true, name: true } },
+  _count: { select: { deals: true } },
+} satisfies Prisma.ContactInclude;
 
-async function getOwnedContact(uid: string, id: string) {
-  const contact = await prisma.contact.findFirst({ where: { id, userId: uid }, include: contactInclude });
-  if (!contact) throw notFound('Contact');
-  return contact;
-}
+type ContactRow = Prisma.ContactGetPayload<{ include: typeof contactInclude }>;
+const serialize = ({ _count, ...c }: ContactRow) => ({ ...c, dealCount: _count.deals });
 
 router.get('/', async (req, res) => {
-  const uid = userId(req);
+  const me = currentUser(req);
   const q = parse(listQuery, req.query);
   const where: Prisma.ContactWhereInput = {
-    userId: uid,
-    ...(q.status && { status: q.status }),
-    ...(q.tagId && { tags: { some: { tagId: q.tagId } } }),
-    ...(q.listId && { lists: { some: { listId: q.listId } } }),
+    workspaceId: me.workspaceId,
+    ...(q.lifecycle && { lifecycle: q.lifecycle }),
+    ...(q.ownerId && { ownerId: q.ownerId === 'none' ? null : q.ownerId }),
+    ...(q.companyId && { companyId: q.companyId }),
+    ...(q.linkedin === 'nolink' ? { linkedinUrl: null } : q.linkedin ? { linkedinStatus: q.linkedin, linkedinUrl: { not: null } } : {}),
+    ...(q.doNotContact && { doNotContact: q.doNotContact === 'true' }),
     ...(q.search && {
       OR: [
         { email: { contains: q.search } },
         { firstName: { contains: q.search } },
         { lastName: { contains: q.search } },
-        { company: { contains: q.search } },
+        { phone: { contains: q.search } },
+        { source: { contains: q.search } },
+        { company: { name: { contains: q.search } } },
       ],
     }),
   };
@@ -104,265 +101,153 @@ router.get('/', async (req, res) => {
       ...paginate(q.page, q.pageSize),
     }),
   ]);
-  res.json({ data: rows.map(serializeContact), meta: pageMeta(q.page, q.pageSize, total) });
+  res.json({ data: rows.map(serialize), meta: pageMeta(q.page, q.pageSize, total) });
+});
+
+/** Small list for pickers. */
+router.get('/options', async (req, res) => {
+  const me = currentUser(req);
+  const { search, companyId } = parse(
+    z.object({ search: z.string().trim().max(100).optional(), companyId: z.string().optional() }),
+    req.query,
+  );
+  const rows = await prisma.contact.findMany({
+    where: {
+      workspaceId: me.workspaceId,
+      ...(companyId && { companyId }),
+      ...(search && {
+        OR: [{ firstName: { contains: search } }, { lastName: { contains: search } }, { email: { contains: search } }],
+      }),
+    },
+    orderBy: { firstName: 'asc' },
+    take: 20,
+    select: { id: true, firstName: true, lastName: true, email: true, companyId: true },
+  });
+  res.json(rows);
+});
+
+async function getContact(workspaceId: string, id: string) {
+  const contact = await prisma.contact.findFirst({ where: { id, workspaceId }, include: contactInclude });
+  if (!contact) throw notFound('Contact');
+  return contact;
+}
+
+/** Fill in a new contact from a LinkedIn profile link (see services/linkedin-lookup.ts). */
+router.get('/lookup-linkedin', async (req, res) => {
+  const me = currentUser(req);
+  const { url } = parse(z.object({ url: z.string().trim().min(3).max(500) }), req.query);
+  const profile = normalizeLinkedInUrl(url);
+  if (!profile) throw badRequest('That is not a LinkedIn profile link. It should look like linkedin.com/in/jane-doe');
+
+  const existing = await prisma.contact.findFirst({
+    where: { workspaceId: me.workspaceId, linkedinUrl: profile },
+    select: { id: true, firstName: true, lastName: true },
+  });
+  if (existing) {
+    res.json({ linkedinUrl: profile, existing, result: null });
+    return;
+  }
+
+  const result = await lookupLinkedIn(profile);
+  let company: { id: string | null; name: string } | null = null;
+  if (result.company) {
+    const match = await prisma.company.findFirst({
+      where: {
+        workspaceId: me.workspaceId,
+        OR: [{ name: result.company.name }, ...(result.company.domain ? [{ domain: result.company.domain }] : [])],
+      },
+      select: { id: true, name: true },
+    });
+    company = match ?? { id: null, name: result.company.name };
+  }
+  res.json({ linkedinUrl: profile, existing: null, result, company });
 });
 
 router.get('/:id', async (req, res) => {
-  const uid = userId(req);
+  const me = currentUser(req);
   const { id } = parse(idParam, req.params);
-  const contact = await getOwnedContact(uid, id);
-  const [lists, messages] = await Promise.all([
-    prisma.listMember.findMany({ where: { contactId: id }, select: { list: { select: { id: true, name: true } } } }),
-    prisma.emailMessage.findMany({
-      where: { contactId: id },
-      orderBy: { createdAt: 'desc' },
-      take: 20,
-      select: { id: true, subject: true, status: true, sentAt: true, openedAt: true, clickedAt: true, createdAt: true },
-    }),
-  ]);
-  res.json({ ...serializeContact(contact), lists: lists.map((l) => l.list), messages });
+  res.json(serialize(await getContact(me.workspaceId, id)));
 });
 
 router.post('/', async (req, res) => {
-  const uid = userId(req);
+  const me = currentUser(req);
   const body = parse(contactBody, req.body);
-  if (body.listIds) for (const listId of body.listIds) await assertListOwned(uid, listId);
-
+  await assertLinks(me.workspaceId, { companyId: body.companyId });
+  const ownerId = (await resolveOwner(me, body.ownerId)) ?? me.id;
   const contact = await prisma.contact.create({
-    data: {
-      userId: uid,
-      email: body.email,
-      firstName: body.firstName,
-      lastName: body.lastName,
-      company: body.company,
-      attributes: body.attributes ?? undefined,
-    },
+    data: { ...body, ownerId, workspaceId: me.workspaceId },
+    include: contactInclude,
   });
-
-  await triggerAutomations(uid, 'CONTACT_CREATED', [contact.id]);
-  if (body.tags?.length) await addTagsToContacts(uid, [contact.id], body.tags);
-  for (const listId of body.listIds ?? []) await addContactsToList(uid, listId, [contact.id]);
-
-  res.status(201).json(serializeContact(await getOwnedContact(uid, contact.id)));
+  res.status(201).json(serialize(contact));
 });
 
 router.patch('/:id', async (req, res) => {
-  const uid = userId(req);
+  const me = currentUser(req);
   const { id } = parse(idParam, req.params);
-  const body = parse(updateBody, req.body);
-  const current = await getOwnedContact(uid, id);
-
-  const unsubscribing = body.status && body.status !== 'SUBSCRIBED' && current.status === 'SUBSCRIBED';
-  await prisma.contact.update({
-    where: { id },
-    data: {
-      email: body.email,
-      firstName: body.firstName,
-      lastName: body.lastName,
-      company: body.company,
-      attributes: body.attributes === null ? Prisma.DbNull : (body.attributes ?? undefined),
-      status: body.status,
-      ...(body.status === 'UNSUBSCRIBED' && unsubscribing ? { unsubscribedAt: new Date() } : {}),
-      ...(body.status === 'SUBSCRIBED' ? { unsubscribedAt: null } : {}),
-    },
-  });
-  if (unsubscribing) await cancelRunsForContacts([id]);
-  if (body.tags) await setContactTags(uid, id, body.tags);
-  if (body.listIds) await setContactLists(uid, id, body.listIds);
-
-  res.json(serializeContact(await getOwnedContact(uid, id)));
+  const body = parse(contactBody.partial(), req.body);
+  const current = await getContact(me.workspaceId, id);
+  assertCanEdit(me, current.ownerId, 'contact');
+  await assertLinks(me.workspaceId, { companyId: body.companyId });
+  const ownerId = await resolveOwner(me, body.ownerId);
+  const contact = await prisma.contact.update({ where: { id }, data: { ...body, ownerId }, include: contactInclude });
+  res.json(serialize(contact));
 });
 
 router.delete('/:id', async (req, res) => {
-  const uid = userId(req);
+  const me = currentUser(req);
   const { id } = parse(idParam, req.params);
-  const { count } = await prisma.contact.deleteMany({ where: { id, userId: uid } });
-  if (!count) throw notFound('Contact');
+  const current = await getContact(me.workspaceId, id);
+  assertCanEdit(me, current.ownerId, 'contact');
+  await prisma.contact.delete({ where: { id } });
   res.status(204).end();
 });
 
+const bulkBody = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('delete'), ids: z.array(z.string()).min(1).max(1000) }),
+  z.object({
+    action: z.literal('setLifecycle'),
+    ids: z.array(z.string()).min(1).max(1000),
+    lifecycle: z.nativeEnum(LifecycleStage),
+  }),
+  z.object({ action: z.literal('setOwner'), ids: z.array(z.string()).min(1).max(1000), ownerId: z.string().nullable() }),
+]);
+
+/** Bulk actions apply only to the selected contacts the caller is allowed to edit. */
 router.post('/bulk', async (req, res) => {
-  const uid = userId(req);
+  const me = currentUser(req);
   const body = parse(bulkBody, req.body);
-  const owned = await prisma.contact.findMany({ where: { userId: uid, id: { in: body.ids } }, select: { id: true } });
-  const ids = owned.map((c) => c.id);
-  let affected = ids.length;
+  const found = await prisma.contact.findMany({
+    where: { workspaceId: me.workspaceId, id: { in: body.ids } },
+    select: { id: true, ownerId: true },
+  });
+  const ids = found.filter((c) => canEditOwned(me, c.ownerId)).map((c) => c.id);
+  const skipped = found.length - ids.length;
+  let affected = 0;
 
   switch (body.action) {
     case 'delete':
       affected = (await prisma.contact.deleteMany({ where: { id: { in: ids } } })).count;
       break;
-    case 'unsubscribe':
-      affected = (
-        await prisma.contact.updateMany({
-          where: { id: { in: ids }, status: 'SUBSCRIBED' },
-          data: { status: 'UNSUBSCRIBED', unsubscribedAt: new Date() },
-        })
-      ).count;
-      await cancelRunsForContacts(ids);
+    case 'setLifecycle':
+      affected = (await prisma.contact.updateMany({ where: { id: { in: ids } }, data: { lifecycle: body.lifecycle } })).count;
       break;
-    case 'resubscribe':
-      affected = (
-        await prisma.contact.updateMany({
-          where: { id: { in: ids } },
-          data: { status: 'SUBSCRIBED', unsubscribedAt: null },
-        })
-      ).count;
+    case 'setOwner': {
+      const ownerId = await resolveOwner(me, body.ownerId);
+      affected = (await prisma.contact.updateMany({ where: { id: { in: ids } }, data: { ownerId } })).count;
       break;
-    case 'addTags':
-      await addTagsToContacts(uid, ids, body.tags);
-      break;
-    case 'addToList':
-      affected = await addContactsToList(uid, body.listId, ids);
-      break;
-    case 'removeFromList':
-      await assertListOwned(uid, body.listId);
-      affected = (await prisma.listMember.deleteMany({ where: { listId: body.listId, contactId: { in: ids } } }))
-        .count;
-      break;
+    }
   }
-  res.json({ affected });
+  res.json({ affected, skipped });
 });
 
-const normalizeHeader = (h: string) => {
-  const key = h.toLowerCase().replace(/[^a-z0-9]/g, '');
-  const aliases: Record<string, string> = {
-    emailaddress: 'email',
-    mail: 'email',
-    firstname: 'firstName',
-    fname: 'firstName',
-    givenname: 'firstName',
-    lastname: 'lastName',
-    lname: 'lastName',
-    surname: 'lastName',
-    familyname: 'lastName',
-    company: 'company',
-    organization: 'company',
-    organisation: 'company',
-    tags: 'tags',
-  };
-  return aliases[key] ?? (key === 'email' ? 'email' : h.trim());
-};
-
+/**
+ * Import contacts from a CSV or Excel file (every sheet). See ./import.ts for how columns are recognised and matched.
+ * Imported contacts are owned by the importer.
+ */
 router.post('/import', upload.single('file'), async (req, res) => {
-  const uid = userId(req);
-  if (!req.file) throw badRequest('A CSV file is required');
-  const opts = parse(
-    z.object({ listId: z.string().optional(), tags: z.string().max(500).optional() }),
-    req.body ?? {},
-  );
-  if (opts.listId) await assertListOwned(uid, opts.listId);
-  const extraTags = (opts.tags ?? '')
-    .split(',')
-    .map((t) => t.trim())
-    .filter(Boolean);
-
-  let records: Record<string, string>[];
-  try {
-    records = parseCsv(req.file.buffer, {
-      columns: (header: string[]) => header.map(normalizeHeader),
-      skip_empty_lines: true,
-      trim: true,
-      bom: true,
-      relax_column_count: true,
-    });
-  } catch (err) {
-    throw badRequest(`Could not parse CSV: ${(err as Error).message}`);
-  }
-  if (!records.length) throw badRequest('The CSV file has no rows');
-  if (!('email' in records[0]!)) throw badRequest('The CSV needs an "email" column');
-
-  const emailSchema = z.string().trim().toLowerCase().email();
-  const errors: { row: number; message: string }[] = [];
-  const rows = new Map<string, Record<string, string>>();
-  records.forEach((r, i) => {
-    const email = emailSchema.safeParse(r.email);
-    if (!email.success) errors.push({ row: i + 2, message: `Invalid email "${r.email ?? ''}"` });
-    else rows.set(email.data, r);
-  });
-
-  const known = new Set(['email', 'firstName', 'lastName', 'company', 'tags']);
-  let created = 0;
-  let updated = 0;
-  const entries = [...rows.entries()];
-
-  for (let i = 0; i < entries.length; i += 500) {
-    const chunk = entries.slice(i, i + 500);
-    const emails = chunk.map(([email]) => email);
-    const existing = await prisma.contact.findMany({
-      where: { userId: uid, email: { in: emails } },
-      select: { id: true, email: true },
-    });
-    const existingByEmail = new Map(existing.map((c) => [c.email, c.id]));
-
-    const toCreate = chunk.filter(([email]) => !existingByEmail.has(email));
-    const attrsOf = (r: Record<string, string>) => {
-      const attrs = Object.fromEntries(Object.entries(r).filter(([k, v]) => !known.has(k) && v !== ''));
-      return Object.keys(attrs).length ? attrs : undefined;
-    };
-
-    if (toCreate.length) {
-      await prisma.contact.createMany({
-        data: toCreate.map(([email, r]) => ({
-          userId: uid,
-          email,
-          firstName: r.firstName || null,
-          lastName: r.lastName || null,
-          company: r.company || null,
-          attributes: attrsOf(r),
-        })),
-        skipDuplicates: true,
-      });
-      created += toCreate.length;
-    }
-
-    const toUpdate = chunk.filter(([email, r]) => existingByEmail.has(email) && (r.firstName || r.lastName || r.company));
-    if (toUpdate.length) {
-      await prisma.$transaction(
-        toUpdate.map(([email, r]) =>
-          prisma.contact.update({
-            where: { id: existingByEmail.get(email)! },
-            data: {
-              ...(r.firstName && { firstName: r.firstName }),
-              ...(r.lastName && { lastName: r.lastName }),
-              ...(r.company && { company: r.company }),
-            },
-          }),
-        ),
-      );
-    }
-    updated += chunk.length - toCreate.length;
-
-    const all = await prisma.contact.findMany({
-      where: { userId: uid, email: { in: emails } },
-      select: { id: true, email: true },
-    });
-    const idByEmail = new Map(all.map((c) => [c.email, c.id]));
-    const newIds = toCreate.map(([email]) => idByEmail.get(email)).filter((x): x is string => !!x);
-    await triggerAutomations(uid, 'CONTACT_CREATED', newIds);
-
-    const allIds = all.map((c) => c.id);
-    if (opts.listId) await addContactsToList(uid, opts.listId, allIds);
-    if (extraTags.length) await addTagsToContacts(uid, allIds, extraTags);
-
-    // Per-row "tags" column (comma or semicolon separated)
-    const rowTags = new Map<string, string[]>();
-    for (const [email, r] of chunk) {
-      for (const t of (r.tags ?? '').split(/[;,]/).map((s) => s.trim()).filter(Boolean)) {
-        const id = idByEmail.get(email);
-        if (id) rowTags.set(t, [...(rowTags.get(t) ?? []), id]);
-      }
-    }
-    for (const [tag, ids] of rowTags) await addTagsToContacts(uid, ids, [tag]);
-  }
-
-  res.json({
-    total: records.length,
-    created,
-    updated,
-    skipped: records.length - rows.size,
-    errors: errors.slice(0, 100),
-  });
+  const me = currentUser(req);
+  if (!req.file) throw badRequest('Choose a CSV or Excel (.xlsx) file');
+  res.json(await importContacts(me, req.file));
 });
 
 export default router;

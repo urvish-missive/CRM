@@ -1,129 +1,244 @@
 /**
- * Demo data for local development.
- * Login: demo@example.com / demo-password-123 (local test account only)
+ * Demo data: one workspace with an admin, a manager and two reps, plus companies, contacts,
+ * deals across the pipeline, and a history of calls, meetings, notes and open tasks.
+ * Safe to run more than once: it replaces the demo workspace each time.
+ *
+ * Every demo user signs in with the password `demo-password-123`.
  */
+// Load the app's settings first: they build DATABASE_URL from DB_* safely before Prisma reads .env.
 import '../src/config/env.js';
-import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import { PrismaClient, type ActivityType, type LifecycleStage } from '@prisma/client';
+import { createDefaultStages } from '../src/services/workspace.js';
 
 const prisma = new PrismaClient();
+const DAY = 24 * 60 * 60 * 1000;
+const PASSWORD = 'demo-password-123';
 
-const layout = (title: string, body: string) => `<!doctype html>
-<html><body style="margin:0;background:#f1f5f9;font-family:Arial,Helvetica,sans-serif;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 16px;">
-<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border-radius:12px;">
-<tr><td style="padding:32px 40px 8px;font-size:22px;font-weight:bold;color:#0f172a;">${title}</td></tr>
-<tr><td style="padding:8px 40px 32px;font-size:15px;line-height:24px;color:#334155;">${body}</td></tr>
-<tr><td style="padding:16px 40px;border-top:1px solid #e2e8f0;font-size:12px;color:#94a3b8;text-align:center;">
-&copy; {{year}} Missive Digital &middot; <a href="{{unsubscribeUrl}}" style="color:#64748b;">Unsubscribe</a></td></tr>
-</table></td></tr></table></body></html>`;
+// Deterministic pseudo-random numbers so every seed run looks the same.
+let state = 42;
+const rand = () => ((state = (state * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+const pick = <T>(xs: readonly T[]) => xs[Math.floor(rand() * xs.length)]!;
+const daysAgo = (n: number) => new Date(Date.now() - n * DAY);
+const daysAhead = (n: number) => new Date(Date.now() + n * DAY);
+
+const team = [
+  { name: 'Alex Morgan', email: 'demo@example.com', role: 'ADMIN' as const },
+  { name: 'Priya Shah', email: 'manager@example.com', role: 'MANAGER' as const },
+  { name: 'Jordan Lee', email: 'rep1@example.com', role: 'REP' as const },
+  { name: 'Sam Ortiz', email: 'rep2@example.com', role: 'REP' as const },
+];
+
+const companies = [
+  ['Northwind Logistics', 'northwind.example', 'Logistics', '201-500', 'Chicago', 'USA'],
+  ['Bluepeak Software', 'bluepeak.example', 'Software', '51-200', 'Austin', 'USA'],
+  ['Harbor & Finch', 'harborfinch.example', 'Professional services', '11-50', 'Boston', 'USA'],
+  ['Greenleaf Foods', 'greenleaf.example', 'Food & beverage', '501-1000', 'Toronto', 'Canada'],
+  ['Atlas Manufacturing', 'atlasmfg.example', 'Manufacturing', '1000+', 'Detroit', 'USA'],
+  ['Brightline Health', 'brightline.example', 'Healthcare', '201-500', 'Denver', 'USA'],
+  ['Copperfield Retail', 'copperfield.example', 'Retail', '51-200', 'London', 'UK'],
+  ['Summit Realty Group', 'summitrealty.example', 'Real estate', '11-50', 'Miami', 'USA'],
+  ['Kestrel Analytics', 'kestrel.example', 'Software', '11-50', 'Berlin', 'Germany'],
+  ['Orchid Hospitality', 'orchid.example', 'Hospitality', '201-500', 'Singapore', 'Singapore'],
+  ['Ridgeway Energy', 'ridgeway.example', 'Energy', '501-1000', 'Houston', 'USA'],
+  ['Lumen Education', 'lumen.example', 'Education', '51-200', 'Sydney', 'Australia'],
+] as const;
+
+const firstNames = ['Olivia', 'Liam', 'Emma', 'Noah', 'Ava', 'Ethan', 'Mia', 'Lucas', 'Zoe', 'Mateo', 'Aisha', 'Ravi', 'Hana', 'Diego', 'Chloe', 'Omar'];
+const lastNames = ['Bennett', 'Carter', 'Diaz', 'Evans', 'Foster', 'Gupta', 'Hughes', 'Ito', 'Kim', 'Lopez', 'Nguyen', 'Patel', 'Reyes', 'Silva', 'Turner', 'Walsh'];
+const titles = ['Head of Operations', 'CFO', 'VP Sales', 'Procurement Manager', 'CTO', 'Office Manager', 'Director of IT', 'COO', 'Marketing Lead'];
+const sources = ['Website', 'Referral', 'Cold outreach', 'Event', 'LinkedIn', 'Partner'];
+const dealNames = ['Annual license', 'Pilot project', 'Platform rollout', 'Support renewal', 'Expansion', 'Onboarding package', 'Multi-site deal', 'Consulting retainer'];
+const lostReasons = ['Went with a competitor', 'No budget this year', 'Timing — revisit next quarter', 'No decision made'];
 
 async function main() {
-  const email = 'demo@example.com';
-  const user = await prisma.user.upsert({
-    where: { email },
-    update: {},
-    create: { name: 'Demo User', email, passwordHash: await bcrypt.hash('demo-password-123', 12) },
-  });
+  // Replace the previous demo workspace (cascades to everything in it).
+  const old = await prisma.user.findUnique({ where: { email: team[0]!.email }, select: { workspaceId: true } });
+  if (old) await prisma.workspace.delete({ where: { id: old.workspaceId } });
+  await prisma.user.deleteMany({ where: { email: { in: team.map((t) => t.email) } } });
 
-  if (await prisma.template.count({ where: { userId: user.id } })) {
-    console.log('Seed data already present, skipping.');
-    return;
+  const workspace = await prisma.workspace.create({ data: { name: 'Demo Sales Co', currency: 'USD' } });
+  await createDefaultStages(prisma, workspace.id);
+  const stages = await prisma.stage.findMany({ where: { workspaceId: workspace.id }, orderBy: { position: 'asc' } });
+  const open = stages.filter((s) => s.kind === 'OPEN');
+  const wonStage = stages.find((s) => s.kind === 'WON')!;
+  const lostStage = stages.find((s) => s.kind === 'LOST')!;
+
+  const passwordHash = await bcrypt.hash(PASSWORD, 12);
+  const users = [];
+  for (const t of team) {
+    users.push(await prisma.user.create({ data: { ...t, passwordHash, workspaceId: workspace.id, createdAt: daysAgo(200) } }));
+  }
+  const sellers = users.slice(1); // the manager and the reps carry deals
+
+  const companyRows = [];
+  for (const [name, domain, industry, size, city, country] of companies) {
+    companyRows.push(
+      await prisma.company.create({
+        data: {
+          workspaceId: workspace.id,
+          ownerId: pick(sellers).id,
+          name,
+          domain,
+          industry,
+          size,
+          city,
+          country,
+          phone: `+1 555 0${Math.floor(100 + rand() * 899)}`,
+          createdAt: daysAgo(30 + Math.floor(rand() * 150)),
+        },
+      }),
+    );
   }
 
-  const welcome = await prisma.template.create({
-    data: {
-      userId: user.id,
-      name: 'Welcome email',
-      subject: 'Welcome aboard, {{firstName}}!',
-      html: layout(
-        'Welcome, {{firstName}} 👋',
-        `<p>Thanks for joining us{{#if company}} from <strong>{{company}}</strong>{{/if}}. We're glad you're here.</p>
-<p>Over the next few days we'll send you a couple of short emails to help you get the most out of your account.</p>
-<p style="margin:28px 0;"><a href="https://example.com/get-started" style="background:#0f766e;color:#ffffff;padding:12px 22px;border-radius:8px;text-decoration:none;font-weight:bold;">Get started</a></p>`,
-      ),
-    },
-  });
-
-  const followUp = await prisma.template.create({
-    data: {
-      userId: user.id,
-      name: 'Day 3 tips',
-      subject: '3 quick tips to get started',
-      html: layout(
-        'Three quick wins',
-        `<p>Hi {{firstName}},</p><ol><li>Import your contacts from a CSV.</li><li>Group them into lists.</li><li>Turn on an automatic campaign to greet every new subscriber.</li></ol>
-<p><a href="https://example.com/docs" style="color:#0f766e;">Read the docs &rarr;</a></p>`,
-      ),
-    },
-  });
-
-  const newsletter = await prisma.template.create({
-    data: {
-      userId: user.id,
-      name: 'Monthly newsletter',
-      subject: 'What’s new this month',
-      html: layout(
-        'This month at Missive',
-        `<p>Hi {{firstName}},</p><p>Here's a round-up of what we shipped and what we've been reading.</p>
-<p><a href="https://example.com/blog" style="color:#0f766e;">Read the full update &rarr;</a></p>`,
-      ),
-    },
-  });
-
-  const list = await prisma.list.create({
-    data: { userId: user.id, name: 'Newsletter subscribers', description: 'Everyone who opted in to the newsletter' },
-  });
-  const vip = await prisma.tag.create({ data: { userId: user.id, name: 'vip' } });
-
-  const people = [
-    ['ava.patel@example.com', 'Ava', 'Patel', 'Northwind'],
-    ['liam.smith@example.com', 'Liam', 'Smith', 'Contoso'],
-    ['sofia.garcia@example.com', 'Sofia', 'Garcia', 'Fabrikam'],
-    ['noah.kim@example.com', 'Noah', 'Kim', null],
-    ['mia.chen@example.com', 'Mia', 'Chen', 'Globex'],
-  ] as const;
-
-  for (const [i, [addr, firstName, lastName, company]] of people.entries()) {
-    const contact = await prisma.contact.create({
-      data: { userId: user.id, email: addr, firstName, lastName, company },
-    });
-    await prisma.listMember.create({ data: { listId: list.id, contactId: contact.id } });
-    if (i < 2) await prisma.contactTag.create({ data: { contactId: contact.id, tagId: vip.id } });
+  const contactRows = [];
+  const lifecycles: LifecycleStage[] = ['NEW_LEAD', 'NOT_CONTACTED', 'CONTACTED', 'RESPONDED', 'INTERESTED', 'MEETING_SCHEDULED', 'CONVERTED_WON'];
+  for (let i = 0; i < 36; i++) {
+    const company = companyRows[i % companyRows.length]!;
+    const firstName = firstNames[i % firstNames.length]!;
+    const lastName = lastNames[(i * 7) % lastNames.length]!;
+    contactRows.push(
+      await prisma.contact.create({
+        data: {
+          workspaceId: workspace.id,
+          ownerId: company.ownerId,
+          companyId: i < 32 ? company.id : null,
+          firstName,
+          lastName,
+          email: `${firstName}.${lastName}${i}@${i < 32 ? company.domain : 'mail.example'}`.toLowerCase(),
+          phone: `+1 555 01${String(10 + i).padStart(2, '0')}`,
+          jobTitle: pick(titles),
+          lifecycle: pick(lifecycles),
+          source: pick(sources),
+          // Most demo contacts have a (made-up) LinkedIn profile, so the LinkedIn queue has something to show.
+          linkedinUrl: i % 5 === 4 ? null : `https://www.linkedin.com/in/${firstName}-${lastName}-${1000 + i}`.toLowerCase(),
+          createdAt: daysAgo(5 + Math.floor(rand() * 170)),
+        },
+      }),
+    );
   }
 
-  await prisma.campaign.create({
-    data: {
-      userId: user.id,
-      name: 'December newsletter',
-      subject: newsletter.subject,
-      html: newsletter.html,
-      previewText: 'Product updates and reading list',
-      listId: list.id,
-      templateId: newsletter.id,
-    },
-  });
+  // Deals: about two thirds open, the rest won or lost over the last six months.
+  const dealRows = [];
+  for (let i = 0; i < 40; i++) {
+    const contact = contactRows[i % contactRows.length]!;
+    const company = companyRows.find((c) => c.id === contact.companyId);
+    const owner = sellers[i % sellers.length]!;
+    const r = rand();
+    const stage = r < 0.62 ? pick(open) : r < 0.85 ? wonStage : lostStage;
+    const createdAt = daysAgo(10 + Math.floor(rand() * 170));
+    const closedAt =
+      stage.kind === 'OPEN' ? null : new Date(Math.min(Date.now() - DAY, createdAt.getTime() + (14 + rand() * 60) * DAY));
+    const value = Math.round((2 + rand() * 58) * 1000 / 500) * 500;
+    dealRows.push(
+      await prisma.deal.create({
+        data: {
+          workspaceId: workspace.id,
+          ownerId: owner.id,
+          stageId: stage.id,
+          companyId: company?.id ?? null,
+          contactId: contact.id,
+          title: `${company?.name ?? `${contact.firstName} ${contact.lastName}`} — ${pick(dealNames)}`,
+          value,
+          expectedCloseDate:
+            stage.kind === 'OPEN' ? (rand() < 0.15 ? daysAgo(3 + Math.floor(rand() * 10)) : daysAhead(5 + Math.floor(rand() * 150))) : closedAt,
+          closedAt,
+          lostReason: stage.kind === 'LOST' ? pick(lostReasons) : null,
+          createdAt,
+        },
+      }),
+    );
+  }
 
-  // Automatic campaigns: a welcome email right away, then tips 3 days later.
-  for (const [name, t, delayMinutes] of [
-    ['Welcome email', welcome, 0],
-    ['Tips follow-up', followUp, 3 * 24 * 60],
-  ] as const) {
-    await prisma.campaign.create({
-      data: {
-        userId: user.id,
-        name,
+  // Logged history
+  const logged: { type: ActivityType; subjects: string[] }[] = [
+    { type: 'CALL', subjects: ['Discovery call', 'Follow-up call', 'Pricing questions', 'Check-in call'] },
+    { type: 'MEETING', subjects: ['Product demo', 'On-site visit', 'Contract review', 'Kick-off meeting'] },
+    { type: 'EMAIL', subjects: ['Sent proposal', 'Sent case studies', 'Shared pricing sheet', 'Intro email'] },
+    { type: 'NOTE', subjects: ['Budget approved for Q1', 'Decision maker is the COO', 'Using a competitor today', 'Wants a 3-month pilot'] },
+  ];
+  for (const deal of dealRows) {
+    const n = 1 + Math.floor(rand() * 4);
+    for (let k = 0; k < n; k++) {
+      const kind = pick(logged);
+      const when = new Date(deal.createdAt.getTime() + rand() * (Date.now() - deal.createdAt.getTime()));
+      await prisma.activity.create({
+        data: {
+          workspaceId: workspace.id,
+          authorId: deal.ownerId,
+          type: kind.type,
+          subject: pick(kind.subjects),
+          body: kind.type === 'NOTE' ? null : 'Went well. Next step agreed.',
+          dealId: deal.id,
+          contactId: deal.contactId,
+          completedAt: when,
+          createdAt: when,
+        },
+      });
+    }
+  }
+
+  // Open to-dos: some overdue, some today, some upcoming
+  const todo: { type: ActivityType; subject: string }[] = [
+    { type: 'CALL', subject: 'Call to confirm decision timeline' },
+    { type: 'TASK', subject: 'Send revised proposal' },
+    { type: 'MEETING', subject: 'Demo for the wider team' },
+    { type: 'TASK', subject: 'Prepare contract draft' },
+    { type: 'EMAIL', subject: 'Follow up on pricing' },
+  ];
+  const openDeals = dealRows.filter((d) => !d.closedAt);
+  await prisma.activity.createMany({
+    data: openDeals.map((deal, i) => {
+      const t = todo[i % todo.length]!;
+      const due = new Date();
+      due.setHours(10 + (i % 6), 0, 0, 0);
+      due.setDate(due.getDate() + (i % 6) - 2); // from 2 days ago to 3 days ahead
+      return {
+        workspaceId: workspace.id,
+        authorId: deal.ownerId,
+        assigneeId: deal.ownerId,
+        type: t.type,
         subject: t.subject,
-        html: t.html,
-        templateId: t.id,
-        triggerType: 'LIST_JOINED',
-        triggerValue: list.id,
-        delayMinutes,
-      },
-    });
-  }
+        dealId: deal.id,
+        contactId: deal.contactId,
+        dueAt: due,
+      };
+    }),
+  });
 
-  console.log(`Seeded demo account ${email}`);
+  // Starter templates for the Email and LinkedIn pages.
+  await prisma.emailTemplate.createMany({
+    data: [
+      {
+        workspaceId: workspace.id,
+        createdById: users[0]!.id,
+        name: 'Cold intro',
+        channel: 'EMAIL',
+        subject: 'quick question, {{firstName}}',
+        body: 'Hi {{firstName|there}},\n\nI work with teams like {{company|yours}} on keeping their sales pipeline tidy without the admin.\n\nWould a 15-minute call next week be worth it to see if we can help?\n\n{{senderName}}',
+      },
+      {
+        workspaceId: workspace.id,
+        createdById: users[0]!.id,
+        name: 'Follow-up (no reply)',
+        channel: 'EMAIL',
+        subject: 'Re: quick question, {{firstName}}',
+        body: 'Hi {{firstName|there}},\n\nJust bumping this up in case it got buried. Is improving how {{company|your team}} tracks deals on your list this quarter?\n\n{{senderName}}',
+      },
+      {
+        workspaceId: workspace.id,
+        createdById: users[0]!.id,
+        name: 'LinkedIn connect note',
+        channel: 'LINKEDIN',
+        body: 'Hi {{firstName}}, I work with sales teams in your space and would like to connect and swap notes.',
+      },
+    ],
+  });
+
+  console.log(`Seeded workspace "${workspace.name}"`);
+  console.log(`  ${users.length} users, ${companyRows.length} companies, ${contactRows.length} contacts, ${dealRows.length} deals`);
+  console.log(`  Sign in as ${team.map((t) => `${t.email} (${t.role.toLowerCase()})`).join(', ')}`);
+  console.log(`  Password for all demo users: ${PASSWORD}`);
 }
 
 main()

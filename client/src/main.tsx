@@ -5,6 +5,7 @@ import { BrowserRouter } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import { store } from '@/app/store';
 import App from './App';
+import { ConfirmHost } from '@/components/ui/ConfirmDialog';
 import './index.css';
 
 createRoot(document.getElementById('root')!).render(
@@ -12,6 +13,7 @@ createRoot(document.getElementById('root')!).render(
     <Provider store={store}>
       <BrowserRouter>
         <App />
+        <ConfirmHost />
         <Toaster position="top-right" richColors closeButton />
       </BrowserRouter>
     </Provider>

@@ -1,13 +1,44 @@
+export type Role = 'ADMIN' | 'MANAGER' | 'REP';
+export type LifecycleStage =
+  | 'NEW_LEAD'
+  | 'NOT_CONTACTED'
+  | 'CONTACTED'
+  | 'FOLLOW_UP_PENDING'
+  | 'RESPONDED'
+  | 'INTERESTED'
+  | 'MEETING_SCHEDULED'
+  | 'PROPOSAL_SENT'
+  | 'NEGOTIATION'
+  | 'CONVERTED_WON'
+  | 'NOT_INTERESTED'
+  | 'NO_RESPONSE'
+  | 'ON_HOLD'
+  | 'LOST_NOT_CONVERTED'
+  | 'DISQUALIFIED';
+export type StageKind = 'OPEN' | 'WON' | 'LOST';
+export type ActivityType = 'NOTE' | 'CALL' | 'MEETING' | 'EMAIL' | 'TASK' | 'LINKEDIN';
+
 export interface User {
   id: string;
   name: string;
   email: string;
+  role: Role;
   createdAt: string;
 }
 
-export interface AuthResponse {
-  token: string;
+export interface Workspace {
+  id: string;
+  name: string;
+  currency: string;
+}
+
+export interface Session {
   user: User;
+  workspace: Workspace;
+}
+
+export interface AuthResponse extends Session {
+  token: string;
 }
 
 export interface PageMeta {
@@ -17,9 +48,9 @@ export interface PageMeta {
   totalPages: number;
 }
 
-export interface Paginated<T> {
+export interface Paginated<T, M extends PageMeta = PageMeta> {
   data: T[];
-  meta: PageMeta;
+  meta: M;
 }
 
 export interface PageParams {
@@ -28,235 +59,288 @@ export interface PageParams {
   search?: string;
 }
 
-export type ContactStatus = 'SUBSCRIBED' | 'UNSUBSCRIBED' | 'BOUNCED';
-
-export interface Tag {
+export interface UserSummary {
   id: string;
   name: string;
-  contactCount?: number;
+  email: string;
 }
 
-export interface Contact {
+export interface Member extends UserSummary {
+  role: Role;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface Invite {
   id: string;
   email: string;
-  firstName: string | null;
-  lastName: string | null;
-  company: string | null;
-  status: ContactStatus;
-  attributes: Record<string, string | number | boolean> | null;
-  unsubscribedAt: string | null;
-  tags: Tag[];
-  listCount: number;
+  role: Role;
+  expiresAt: string;
+  createdAt: string;
+  invitedBy: { name: string } | null;
+}
+
+export interface CreatedInvite {
+  id: string;
+  email: string;
+  role: Role;
+  expiresAt: string;
+  link: string;
+}
+
+export interface InviteInfo {
+  email: string;
+  role: Role;
+  workspaceName: string;
+}
+
+export interface Stage {
+  id: string;
+  name: string;
+  position: number;
+  probability: number;
+  kind: StageKind;
+  dealCount?: number;
+}
+
+// ---- Companies ----
+
+export interface Company {
+  id: string;
+  name: string;
+  domain: string | null;
+  industry: string | null;
+  size: string | null;
+  phone: string | null;
+  city: string | null;
+  country: string | null;
+  notes: string | null;
+  ownerId: string | null;
+  owner: UserSummary | null;
+  contactCount: number;
+  dealCount: number;
+  openDealValue: number;
   createdAt: string;
   updatedAt: string;
 }
 
-export interface ContactDetail extends Contact {
-  lists: { id: string; name: string }[];
-  messages: Pick<EmailMessage, 'id' | 'subject' | 'status' | 'sentAt' | 'openedAt' | 'clickedAt' | 'createdAt'>[];
+export interface CompanyInput {
+  name: string;
+  domain?: string | null;
+  industry?: string | null;
+  size?: string | null;
+  phone?: string | null;
+  city?: string | null;
+  country?: string | null;
+  notes?: string | null;
+  ownerId?: string | null;
+}
+
+export interface Option {
+  id: string;
+  name: string;
+}
+
+// ---- Contacts ----
+
+/** Where a contact is on LinkedIn with us. */
+export type LinkedInStatus = 'NONE' | 'REQUESTED' | 'CONNECTED';
+
+export interface Contact {
+  id: string;
+  firstName: string;
+  lastName: string | null;
+  email: string | null;
+  phone: string | null;
+  jobTitle: string | null;
+  lifecycle: LifecycleStage;
+  source: string | null;
+  linkedinUrl: string | null;
+  linkedinStatus: LinkedInStatus;
+  doNotContact: boolean;
+  unsubscribedAt: string | null;
+  notes: string | null;
+  ownerId: string | null;
+  owner: UserSummary | null;
+  companyId: string | null;
+  company: Option | null;
+  dealCount: number;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ContactInput {
-  email: string;
-  firstName?: string | null;
+  firstName: string;
   lastName?: string | null;
-  company?: string | null;
-  status?: ContactStatus;
-  tags?: string[];
-  listIds?: string[];
+  email?: string | null;
+  phone?: string | null;
+  jobTitle?: string | null;
+  lifecycle?: LifecycleStage;
+  source?: string | null;
+  linkedinUrl?: string | null;
+  linkedinStatus?: LinkedInStatus;
+  doNotContact?: boolean;
+  notes?: string | null;
+  companyId?: string | null;
+  ownerId?: string | null;
+}
+
+export interface ContactOption {
+  id: string;
+  firstName: string;
+  lastName: string | null;
+  email: string | null;
+  companyId: string | null;
 }
 
 export type BulkContactAction =
-  | { action: 'delete' | 'unsubscribe' | 'resubscribe'; ids: string[] }
-  | { action: 'addTags'; ids: string[]; tags: string[] }
-  | { action: 'addToList' | 'removeFromList'; ids: string[]; listId: string };
+  | { action: 'delete'; ids: string[] }
+  | { action: 'setLifecycle'; ids: string[]; lifecycle: LifecycleStage }
+  | { action: 'setOwner'; ids: string[]; ownerId: string | null };
 
 export interface ImportResult {
   total: number;
   created: number;
   updated: number;
+  /** Rows that named only a company: saved as companies. */
+  companiesOnly: number;
   skipped: number;
-  errors: { row: number; message: string }[];
+  sheets: { name: string | null; rows: number }[];
+  errors: { row: string; message: string }[];
+  warnings: { row: string; message: string }[];
 }
 
-export interface ContactList {
+// ---- Deals ----
+
+export interface Deal {
   id: string;
-  name: string;
-  description: string | null;
-  memberCount: number;
-  subscribedCount: number;
+  title: string;
+  value: number;
+  expectedCloseDate: string | null;
+  closedAt: string | null;
+  lostReason: string | null;
+  notes: string | null;
+  stageId: string;
+  stage: Pick<Stage, 'id' | 'name' | 'kind' | 'probability' | 'position'>;
+  ownerId: string | null;
+  owner: UserSummary | null;
+  companyId: string | null;
+  company: Option | null;
+  contactId: string | null;
+  contact: Pick<Contact, 'id' | 'firstName' | 'lastName' | 'email'> | null;
   createdAt: string;
   updatedAt: string;
 }
 
-export interface Template {
+export interface DealInput {
+  title: string;
+  value?: number;
+  stageId?: string;
+  expectedCloseDate?: string | null;
+  companyId?: string | null;
+  contactId?: string | null;
+  ownerId?: string | null;
+  lostReason?: string | null;
+  notes?: string | null;
+}
+
+export interface BoardColumn extends Stage {
+  totalValue: number;
+  deals: Deal[];
+}
+
+export interface DealFilters {
+  search?: string;
+  ownerId?: string;
+  companyId?: string;
+  contactId?: string;
+}
+
+export type DealStatus = 'open' | 'won' | 'lost' | 'all';
+
+// ---- Activities ----
+
+export interface Activity {
   id: string;
-  name: string;
+  type: ActivityType;
   subject: string;
-  html: string;
-  attachments?: AttachmentRef[];
-  createdAt: string;
-  updatedAt: string;
-}
-
-export type CampaignStatus = 'DRAFT' | 'SCHEDULED' | 'SENDING' | 'ACTIVE' | 'PAUSED' | 'SENT' | 'FAILED';
-
-export interface CampaignStats {
-  total: number;
-  queued: number;
-  sent: number;
-  failed: number;
-  opened: number;
-  clicked: number;
-  openRate: number;
-  clickRate: number;
-}
-
-export interface CampaignRecipientSummary {
-  id: string;
-  email: string;
-  firstName: string | null;
-  lastName: string | null;
-  company: string | null;
-  status: ContactStatus;
-}
-
-export interface Campaign {
-  id: string;
-  name: string;
-  subject: string;
-  previewText: string | null;
-  html?: string;
-  fromName: string | null;
-  fromEmail: string | null;
-  listId: string | null;
-  templateId: string | null;
-  senderId: string | null;
-  sendIntervalSeconds: number;
-  /** null = one-time send to a list; otherwise sent automatically when this happens. */
-  triggerType: TriggerType | null;
-  triggerValue: string | null;
-  /** Automatic campaigns: minutes to wait after the trigger. */
-  delayMinutes: number;
-  sender: Pick<Sender, "id" | "label" | "fromName" | "fromEmail" | "status"> | null;
-  attachments?: AttachmentRef[];
-  recipients?: CampaignRecipientSummary[];
-  _count?: { recipients: number };
-  status: CampaignStatus;
-  scheduledAt: string | null;
-  startedAt: string | null;
+  body: string | null;
+  dueAt: string | null;
   completedAt: string | null;
-  totalRecipients: number;
-  createdAt: string;
-  updatedAt: string;
-  list: { id: string; name: string } | null;
-  stats: CampaignStats;
-}
-
-export interface CampaignInput {
-  name: string;
-  subject?: string;
-  previewText?: string | null;
-  html?: string;
-  fromName?: string | null;
-  fromEmail?: string | null;
-  listId?: string | null;
-  recipientIds?: string[];
-  templateId?: string | null;
-  senderId?: string | null;
-  sendIntervalSeconds?: number;
-  triggerType?: TriggerType | null;
-  triggerValue?: string | null;
-  delayMinutes?: number;
-  attachmentIds?: string[];
-}
-
-export type TriggerType = 'CONTACT_CREATED' | 'LIST_JOINED' | 'TAG_ADDED';
-export type AutomationStatus = 'DRAFT' | 'ACTIVE' | 'PAUSED';
-export type RunStatus = 'RUNNING' | 'PAUSED' | 'COMPLETED' | 'CANCELLED' | 'FAILED';
-export type StepType = 'SEND_EMAIL' | 'WAIT';
-
-export interface AutomationStep {
-  id?: string;
-  type: StepType;
-  templateId?: string | null;
-  subject?: string | null;
-  delayMinutes?: number | null;
-}
-
-export interface Automation {
-  id: string;
-  name: string;
-  description: string | null;
-  status: AutomationStatus;
-  triggerType: TriggerType;
-  triggerValue: string | null;
-  senderId: string | null;
-  steps: AutomationStep[];
-  runStats: Record<RunStatus, number>;
-  emailsSent?: number;
+  authorId: string | null;
+  author: UserSummary | null;
+  assigneeId: string | null;
+  assignee: UserSummary | null;
+  contact: { id: string; firstName: string; lastName: string | null } | null;
+  company: Option | null;
+  deal: { id: string; title: string } | null;
   createdAt: string;
   updatedAt: string;
 }
 
-export type AutomationInput = Pick<Automation, 'name' | 'description' | 'triggerType' | 'triggerValue'> & { senderId?: string | null } & {
-  steps: AutomationStep[];
-};
-
-export interface AutomationRun {
-  id: string;
-  status: RunStatus;
-  currentStep: number;
-  nextRunAt: string | null;
-  error: string | null;
-  createdAt: string;
-  completedAt: string | null;
-  contact: { id: string; email: string; firstName: string | null; lastName: string | null };
-}
-
-export type MessageStatus = 'QUEUED' | 'SENDING' | 'SENT' | 'FAILED';
-
-export interface EmailMessage {
-  id: string;
-  toEmail: string;
+export interface ActivityInput {
+  type: ActivityType;
   subject: string;
-  status: MessageStatus;
-  error: string | null;
-  sentAt: string | null;
-  openedAt: string | null;
-  clickedAt: string | null;
-  openCount: number;
-  clickCount: number;
-  createdAt: string;
-  campaign: { id: string; name: string } | null;
-  scheduledFor?: string | null;
-  automation: { id: string; name: string } | null;
+  body?: string | null;
+  dueAt?: string | null;
+  completed?: boolean;
+  assigneeId?: string | null;
+  contactId?: string | null;
+  companyId?: string | null;
+  dealId?: string | null;
 }
 
-export interface DashboardStats {
-  contacts: { total: number; subscribed: number; unsubscribed: number };
-  campaigns: { total: number; sent: number; scheduled: number; sending: number };
-  automations: { active: number };
-  emails: {
-    sent: number;
-    queued: number;
-    failed: number;
-    opened: number;
-    clicked: number;
-    openRate: number;
-    clickRate: number;
+export type DueBucket = 'overdue' | 'today' | 'upcoming' | 'nodate';
+
+export interface ActivityQuery {
+  page?: number;
+  pageSize?: number;
+  contactId?: string;
+  companyId?: string;
+  dealId?: string;
+  assigneeId?: string;
+  type?: ActivityType;
+  status?: 'open' | 'done' | 'all';
+  due?: DueBucket;
+  todayStart?: string;
+}
+
+export type TaskSummary = Record<DueBucket, number>;
+
+// ---- Dashboard ----
+
+export type Period = 'month' | 'quarter' | 'year';
+
+export interface DashboardData {
+  period: { name: Period; start: string; end: string };
+  clients: {
+    total: number;
+    new: number;
+    doNotContact: number;
+    byLifecycle: { stage: LifecycleStage; count: number }[];
+    bySource: { source: string; count: number }[];
   };
-  series: { date: string; sent: number; opened: number; clicked: number }[];
-  recentCampaigns: Campaign[];
+  email: { sent: number; opened: number; clicked: number; failed: number; replied: number; unsubscribed: number };
+  linkedin: { ready: number; connectSent: number; messagesSent: number; notContacted: number; requested: number; connected: number };
+  followUps: { overdue: number; today: number };
+  campaigns: { id: string; name: string; contacts: number; sent: number; replied: number }[];
+  weeks: { week: string; email: number; linkedin: number }[];
+  team: { userId: string; name: string; active: boolean; contacts: number; emails: number; linkedin: number; activities: number }[];
 }
 
-export type SenderProvider = 'gmail' | 'outlook' | 'zoho' | 'sendgrid' | 'ses' | 'mailgun' | 'brevo' | 'postmark' | 'smtp';
-export type SenderStatus = 'UNVERIFIED' | 'VERIFIED' | 'FAILED';
+// ---- Email & LinkedIn outreach ----
 
-export interface Sender {
+export type StepChannel = 'EMAIL' | 'LINKEDIN';
+export type LinkedInKind = 'CONNECT' | 'MESSAGE';
+export type CampaignStatus = 'DRAFT' | 'ACTIVE' | 'PAUSED' | 'COMPLETED';
+export type EnrollmentStatus = 'ACTIVE' | 'COMPLETED' | 'REPLIED' | 'STOPPED' | 'UNSUBSCRIBED' | 'FAILED';
+export type OutreachStatus = 'DRAFTING' | 'READY' | 'SENT' | 'SKIPPED';
+
+export interface SenderAccount {
   id: string;
+  ownerId: string | null;
+  owner: UserSummary | null;
   label: string;
-  provider: SenderProvider;
   fromName: string;
   fromEmail: string;
   replyTo: string | null;
@@ -265,17 +349,15 @@ export interface Sender {
   secure: boolean;
   username: string | null;
   hasPassword: boolean;
-  isDefault: boolean;
-  status: SenderStatus;
+  dailyLimit: number;
+  sentToday: number;
+  active: boolean;
+  lastTestedAt: string | null;
   lastError: string | null;
-  verifiedAt: string | null;
-  createdAt: string;
-  updatedAt: string;
 }
 
 export interface SenderInput {
   label: string;
-  provider: SenderProvider;
   fromName: string;
   fromEmail: string;
   replyTo?: string | null;
@@ -283,65 +365,164 @@ export interface SenderInput {
   port: number;
   secure: boolean;
   username?: string | null;
-  /** Leave empty on edit to keep the saved password. */
   password?: string;
+  dailyLimit: number;
+  active?: boolean;
 }
 
-export interface PreviewResult {
-  subject: string;
-  html: string;
-  from: { name: string; address: string };
-  to: { name: string; email: string };
-  isSample: boolean;
-}
-
-export interface LibraryTemplate {
-  key: string;
-  name: string;
-  category: string;
-  description: string;
-  subject: string;
-  previewText: string;
-  accent: string;
-  layout: 'full' | 'boxed';
-  /** Rendered with the sample contact, for display only. */
-  previewHtml: string;
-  previewSubject: string;
-  html: string;
-}
-
-export interface AiGenerateInput {
-  topic: string;
-  description?: string;
-  emailType?: 'newsletter' | 'promotion' | 'welcome' | 'announcement' | 'event' | 're-engagement' | 'follow-up' | 'other';
-  tone?: 'friendly' | 'professional' | 'enthusiastic' | 'casual' | 'formal' | 'urgent';
-  length?: 'short' | 'medium' | 'long';
-  audience?: string;
-  brandName?: string;
-  brandColor?: string;
-  ctaText?: string;
-  ctaUrl?: string;
-}
-
-export interface AiDraft {
-  name: string;
-  subject: string;
-  previewText: string;
-  html: string;
-}
-
-/** An uploaded file (PDF, image, document, audio, video, zip). */
-export interface Attachment {
+export interface MessageTemplate {
   id: string;
-  originalName: string;
+  name: string;
+  channel: StepChannel;
+  subject: string | null;
+  body: string;
+  createdById: string | null;
+  createdBy: UserSummary | null;
+  updatedAt: string;
+}
+
+export interface TemplateInput {
+  name: string;
+  channel: StepChannel;
+  subject?: string | null;
+  body: string;
+}
+
+export interface CampaignStep {
+  id?: string;
+  channel: StepChannel;
+  linkedinKind: LinkedInKind | null;
+  delayDays: number;
+  subject: string | null;
+  body: string;
+  aiPersonalize: boolean;
+  /** Files sent with an email step; inline images show inside the email. */
+  attachments?: StepAttachment[] | null;
+}
+
+export interface StepAttachment {
+  id: string;
+  inline: boolean;
+}
+
+export interface AttachmentMeta {
+  id: string;
+  filename: string;
   mimeType: string;
   size: number;
   createdAt: string;
-  /** Public signed link: use it for images in the email body or download links. */
-  url: string;
-  isImage: boolean;
-  usedBy?: { campaigns: number; templates: number };
+  uploadedById: string | null;
 }
 
-/** Short form returned inside campaigns and templates. */
-export type AttachmentRef = Pick<Attachment, 'id' | 'originalName' | 'mimeType' | 'size'>;
+export interface CampaignStats {
+  enrolled: number;
+  active: number;
+  completed: number;
+  replied: number;
+  stopped: number;
+  unsubscribed: number;
+  failed: number;
+  sent: number;
+  opened: number;
+  clicked: number;
+  linkedin: number;
+}
+
+export interface Campaign {
+  id: string;
+  name: string;
+  status: CampaignStatus;
+  aiBrief: string | null;
+  ownerId: string | null;
+  owner: UserSummary | null;
+  senderId: string | null;
+  sender: Pick<SenderAccount, 'id' | 'label' | 'fromName' | 'fromEmail' | 'active' | 'ownerId'> | null;
+  steps: CampaignStep[];
+  stats: CampaignStats;
+  /** Sending window: ISO weekdays "1,2,3,4,5" (1 = Monday), minutes after midnight, time zone. */
+  sendDays: string;
+  sendFrom: number;
+  sendTo: number;
+  timezone: string;
+  startAt: string | null;
+  startedAt: string | null;
+  createdAt: string;
+}
+
+export interface Enrollment {
+  id: string;
+  status: EnrollmentStatus;
+  stepIndex: number;
+  nextRunAt: string | null;
+  lastError: string | null;
+  createdAt: string;
+  contact: Pick<Contact, 'id' | 'firstName' | 'lastName' | 'email' | 'linkedinUrl' | 'unsubscribedAt'> & { company: Option | null };
+  lastEmail: { id: string; sentAt: string; openedAt: string | null; clickedAt: string | null; status: 'SENT' | 'FAILED' } | null;
+}
+
+export interface CampaignDetail extends Campaign {
+  enrollments: Paginated<Enrollment>;
+}
+
+export interface CampaignInput {
+  name: string;
+  senderId?: string | null;
+  aiBrief?: string | null;
+  steps?: Omit<CampaignStep, 'id'>[];
+  sendDays?: string;
+  sendFrom?: number;
+  sendTo?: number;
+  timezone?: string;
+  startAt?: string | null;
+}
+
+export interface ContactSelection {
+  contactIds?: string[];
+  filter?: { search?: string; lifecycle?: LifecycleStage; ownerId?: string; companyId?: string; linkedinStatus?: LinkedInStatus };
+}
+
+export interface LinkedInItem {
+  id: string;
+  kind: LinkedInKind;
+  status: OutreachStatus;
+  message: string;
+  aiPrompt: string | null;
+  error: string | null;
+  sentAt: string | null;
+  createdAt: string;
+  assigneeId: string | null;
+  assignee: UserSummary | null;
+  campaign: Option | null;
+  contact: Pick<Contact, 'id' | 'firstName' | 'lastName' | 'jobTitle' | 'linkedinUrl' | 'ownerId' | 'linkedinStatus' | 'doNotContact'> & {
+    company: Option | null;
+  };
+}
+
+export interface LinkedInBulkInput extends ContactSelection {
+  kind: LinkedInKind;
+  message: string;
+  useAi: boolean;
+  aiInstructions?: string | null;
+  assigneeId?: string | null;
+}
+
+export interface LinkedInBulkResult {
+  matched: number;
+  queued: number;
+  noLinkedIn: number;
+  doNotContact: number;
+  alreadyConnected: number;
+  notYours: number;
+  alreadyQueued: number;
+  tooLong: number;
+}
+
+export interface AiWriteInput {
+  contactId: string;
+  channel: StepChannel;
+  linkedinKind?: LinkedInKind | null;
+  goal?: string | null;
+  tone?: string | null;
+  instructions?: string | null;
+  dealId?: string | null;
+}

@@ -12,47 +12,29 @@ import { prisma } from './lib/prisma.js';
 import { requireAuth } from './middleware/auth.js';
 import { errorHandler, notFoundHandler } from './middleware/error.js';
 import authRoutes from './modules/auth/auth.routes.js';
+import teamRoutes from './modules/team/team.routes.js';
+import workspaceRoutes from './modules/workspace/workspace.routes.js';
+import companyRoutes from './modules/companies/companies.routes.js';
 import contactRoutes from './modules/contacts/contacts.routes.js';
-import tagRoutes from './modules/tags/tags.routes.js';
-import listRoutes from './modules/lists/lists.routes.js';
-import templateRoutes from './modules/templates/templates.routes.js';
-import campaignRoutes from './modules/campaigns/campaigns.routes.js';
-import automationRoutes from './modules/automations/automations.routes.js';
-import messageRoutes from './modules/messages/messages.routes.js';
+import dealRoutes from './modules/deals/deals.routes.js';
+import activityRoutes from './modules/activities/activities.routes.js';
 import dashboardRoutes from './modules/dashboard/dashboard.routes.js';
-import senderRoutes from './modules/senders/senders.routes.js';
+import senderRoutes from './modules/email/senders.routes.js';
+import templateRoutes from './modules/email/templates.routes.js';
+import campaignRoutes from './modules/email/campaigns.routes.js';
+import attachmentRoutes from './modules/email/attachments.routes.js';
+import inboundRoutes from './modules/inbound/inbound.routes.js';
+import trackingRoutes from './modules/email/tracking.routes.js';
+import linkedinRoutes from './modules/linkedin/linkedin.routes.js';
 import aiRoutes from './modules/ai/ai.routes.js';
-import { attachmentRoutes, mediaRoutes } from './modules/attachments/attachments.routes.js';
-import trackingRoutes from './modules/tracking/tracking.routes.js';
 
 export function createApp() {
   const app = express();
 
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
-  app.use(
-    helmet({
-      // The open pixel and unsubscribe pages are loaded from mail clients on other origins.
-      crossOriginResourcePolicy: { policy: 'cross-origin' },
-      contentSecurityPolicy: {
-        directives: {
-          'img-src': ["'self'", 'data:', 'blob:', 'https:', 'http:'],
-          'style-src': ["'self'", "'unsafe-inline'", 'https:'],
-        },
-      },
-    }),
-  );
-  app.use(
-    pinoHttp({
-      logger,
-      autoLogging: { ignore: (req) => req.url === '/health' || req.url?.startsWith('/t/o/') === true },
-    }),
-  );
-
-  // Public tracking endpoints (opened from inside emails)
-  app.use('/t', express.urlencoded({ extended: false }), trackingRoutes);
-  // Public signed links to uploaded files (images in emails, download links)
-  app.use('/media', mediaRoutes);
+  app.use(helmet());
+  app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => req.url === '/health' } }));
 
   app.get('/health', async (_req, res) => {
     try {
@@ -63,9 +45,12 @@ export function createApp() {
     }
   });
 
+  // Links inside sent emails (open pixel, click redirect, unsubscribe). Public, no login.
+  app.use('/t', rateLimit({ windowMs: 60 * 1000, limit: 300, standardHeaders: 'draft-7', legacyHeaders: false }), trackingRoutes);
+
   const api = Router();
   api.use(cors({ origin: env.CLIENT_URL, credentials: true }));
-  api.use(express.json({ limit: '5mb' }));
+  api.use(express.json({ limit: '1mb' }));
   api.use(
     rateLimit({
       windowMs: 60 * 1000,
@@ -76,35 +61,34 @@ export function createApp() {
   );
 
   api.use('/auth', authRoutes);
+  // Website forms post leads here with the workspace's form key instead of a login.
+  api.use('/inbound', inboundRoutes);
   api.use(requireAuth);
   api.use('/dashboard', dashboardRoutes);
+  api.use('/team', teamRoutes);
+  api.use('/workspace', workspaceRoutes);
+  api.use('/companies', companyRoutes);
   api.use('/contacts', contactRoutes);
-  api.use('/tags', tagRoutes);
-  api.use('/lists', listRoutes);
-  api.use('/templates', templateRoutes);
-  api.use('/campaigns', campaignRoutes);
-  api.use('/automations', automationRoutes);
-  api.use('/messages', messageRoutes);
-  api.use('/senders', senderRoutes);
+  api.use('/deals', dealRoutes);
+  api.use('/activities', activityRoutes);
+  api.use('/email/senders', senderRoutes);
+  api.use('/email/templates', templateRoutes);
+  api.use('/email/campaigns', campaignRoutes);
+  api.use('/email/attachments', attachmentRoutes);
+  api.use('/linkedin', linkedinRoutes);
   api.use('/ai', aiRoutes);
-  api.use('/attachments', attachmentRoutes);
   api.use(notFoundHandler);
 
   app.use('/api', api);
 
   // In production (e.g. Hostinger single-app Node.js hosting), serve the built Vite frontend.
   const currentDir = path.dirname(fileURLToPath(import.meta.url));
-  const clientDist = path.resolve(currentDir, '../../..', 'client/dist');
+  const clientDist = path.resolve(currentDir, '../..', 'client/dist');
   const clientIndex = path.join(clientDist, 'index.html');
   if (isProd && fs.existsSync(clientIndex)) {
     app.use(express.static(clientDist));
     app.use((req, res, next) => {
-      if (
-        (req.method === 'GET' || req.method === 'HEAD') &&
-        !req.path.startsWith('/api') &&
-        !req.path.startsWith('/t') &&
-        !req.path.startsWith('/media')
-      ) {
+      if ((req.method === 'GET' || req.method === 'HEAD') && !req.path.startsWith('/api')) {
         res.sendFile(clientIndex);
         return;
       }

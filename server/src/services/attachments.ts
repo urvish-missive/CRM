@@ -1,23 +1,13 @@
-import path from 'node:path';
-import { promises as fs } from 'node:fs';
-import type { Attachment } from '@prisma/client';
-import { env } from '../config/env.js';
+import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
-import { AppError, notFound } from '../lib/errors.js';
-import { sign } from './tracking.js';
 
-/**
- * File types users may upload, by extension. An allowlist (rather than a blocklist) keeps out
- * executables, scripts, HTML and SVG, which could be used to attack recipients or this server.
- */
-export const ALLOWED_TYPES: Record<string, string> = {
-  // Images
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  png: 'image/png',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  // Documents
+/** Up to 10 MB a file, and 15 MB for all files of one email (most mail servers refuse more than ~20-25 MB). */
+export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+export const MAX_EMAIL_ATTACHMENT_BYTES = 15 * 1024 * 1024;
+export const MAX_ATTACHMENTS_PER_STEP = 5;
+
+/** Allowed file types by extension. Anything that can run code (exe, js, html, svg, macros...) is refused. */
+export const ATTACHMENT_TYPES: Record<string, string> = {
   pdf: 'application/pdf',
   doc: 'application/msword',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -27,90 +17,63 @@ export const ALLOWED_TYPES: Record<string, string> = {
   pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   odt: 'application/vnd.oasis.opendocument.text',
   ods: 'application/vnd.oasis.opendocument.spreadsheet',
-  odp: 'application/vnd.oasis.opendocument.presentation',
-  rtf: 'application/rtf',
   txt: 'text/plain',
   csv: 'text/csv',
-  ics: 'text/calendar',
-  // Audio / video
-  mp3: 'audio/mpeg',
-  wav: 'audio/wav',
-  m4a: 'audio/mp4',
-  mp4: 'video/mp4',
-  mov: 'video/quicktime',
-  webm: 'video/webm',
-  // Archives
+  rtf: 'application/rtf',
   zip: 'application/zip',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
 };
 
-export const MAX_FILE_BYTES = env.MAX_UPLOAD_MB * 1024 * 1024;
-/**
- * Most mailbox providers reject messages over 20-25 MB, and attachments grow by about a third
- * when encoded, so the files attached to one email are capped at 15 MB in total.
- */
-export const MAX_ATTACHED_BYTES = 15 * 1024 * 1024;
-/** Total storage per account. */
-export const MAX_USER_BYTES = 1024 * 1024 * 1024;
+export function attachmentKind(filename: string, _reportedMime: string) {
+  const ext = filename.split('.').pop()?.toLowerCase() ?? '';
+  const mime = ATTACHMENT_TYPES[ext];
+  return mime ? { ext, mime, image: mime.startsWith('image/') } : null;
+}
 
-export const uploadRoot = path.resolve(env.UPLOAD_DIR);
+/** What a campaign step stores: which files, and whether an image is shown inside the email. */
+export const stepAttachmentsSchema = z
+  .array(z.object({ id: z.string().max(50), inline: z.boolean().default(false) }))
+  .max(MAX_ATTACHMENTS_PER_STEP, `Up to ${MAX_ATTACHMENTS_PER_STEP} files per email`)
+  .default([]);
+export type StepAttachments = z.infer<typeof stepAttachmentsSchema>;
 
-export const extensionOf = (name: string) => path.extname(name).slice(1).toLowerCase();
+export function readStepAttachments(value: unknown): StepAttachments {
+  const parsed = stepAttachmentsSchema.safeParse(value ?? []);
+  return parsed.success ? parsed.data : [];
+}
 
-export const filePath = (a: Pick<Attachment, 'storageKey'>) => {
-  const full = path.resolve(uploadRoot, a.storageKey);
-  // Defence in depth: never resolve outside the upload directory.
-  if (!full.startsWith(uploadRoot + path.sep)) throw new AppError(400, 'Invalid file path', 'BAD_PATH');
-  return full;
-};
+/** Check the files exist in this workspace and fit in one email. */
+export async function checkStepAttachments(workspaceId: string, list: StepAttachments) {
+  if (!list.length) return;
+  const found = await prisma.attachment.findMany({
+    where: { workspaceId, id: { in: list.map((a) => a.id) } },
+    select: { id: true, size: true, mimeType: true },
+  });
+  if (found.length !== new Set(list.map((a) => a.id)).size) return 'One of the attached files no longer exists';
+  const total = found.reduce((n, a) => n + a.size, 0);
+  if (total > MAX_EMAIL_ATTACHMENT_BYTES) return `Files on one email can add up to ${MAX_EMAIL_ATTACHMENT_BYTES / 1024 / 1024} MB`;
+  const byId = new Map(found.map((a) => [a.id, a]));
+  if (list.some((a) => a.inline && !byId.get(a.id)?.mimeType.startsWith('image/'))) return 'Only images can be shown inside the email';
+  return null;
+}
 
-/** Signed, public link to a file: used for images in the email body and "download" links. */
-export const publicUrl = (a: Pick<Attachment, 'id' | 'originalName'>) =>
-  `${env.PUBLIC_API_URL}/media/${a.id}/${sign(`m:${a.id}`)}/${encodeURIComponent(a.originalName)}`;
-
-export const isImage = (mimeType: string) => mimeType.startsWith('image/');
-
-export const serialize = (a: Attachment & { _count?: { campaigns: number; templates: number } }) => ({
-  id: a.id,
-  originalName: a.originalName,
-  mimeType: a.mimeType,
-  size: a.size,
-  createdAt: a.createdAt,
-  url: publicUrl(a),
-  isImage: isImage(a.mimeType),
-  ...(a._count && { usedBy: { campaigns: a._count.campaigns, templates: a._count.templates } }),
-});
-
-/** Short form included with campaigns/templates. */
-export const attachmentSelect = {
-  select: { id: true, originalName: true, mimeType: true, size: true },
-  orderBy: { createdAt: 'asc' as const },
-};
-
-/**
- * Validate attachment ids sent with a campaign/template: they must belong to the user and fit
- * the per-email size limit. Returns the ids as a Prisma relation value.
- */
-export async function attachmentRelation(uid: string, ids: string[] | undefined) {
-  if (ids === undefined) return undefined;
-  const unique = [...new Set(ids)];
-  const found = await prisma.attachment.findMany({ where: { id: { in: unique }, userId: uid } });
-  if (found.length !== unique.length) throw notFound('Attachment');
-  const total = found.reduce((sum, a) => sum + a.size, 0);
-  if (total > MAX_ATTACHED_BYTES) {
-    throw new AppError(
-      422,
-      `Attachments add up to ${(total / 1024 / 1024).toFixed(1)} MB. Keep them under 15 MB per email, or insert a download link to larger files instead.`,
-      'ATTACHMENTS_TOO_LARGE',
-    );
+/** Load a step's files for sending (nodemailer attachments; inline images get a content id). */
+export async function loadForSending(list: StepAttachments) {
+  if (!list.length) return { files: [], inlineCids: [] as string[] };
+  const rows = await prisma.attachment.findMany({ where: { id: { in: list.map((a) => a.id) } } });
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const files: { filename: string; content: Buffer; contentType: string; cid?: string }[] = [];
+  const inlineCids: string[] = [];
+  for (const a of list) {
+    const row = byId.get(a.id);
+    if (!row) continue;
+    const cid = a.inline ? `img-${row.id}@crm` : undefined;
+    if (cid) inlineCids.push(cid);
+    files.push({ filename: row.filename, content: Buffer.from(row.data), contentType: row.mimeType, ...(cid ? { cid } : {}) });
   }
-  return unique.map((id) => ({ id }));
-}
-
-/** Nodemailer attachment list. Files are streamed from disk at send time. */
-export function mailAttachments(list: Attachment[] | undefined) {
-  return (list ?? []).map((a) => ({ filename: a.originalName, path: filePath(a), contentType: a.mimeType }));
-}
-
-export async function deleteFile(a: Pick<Attachment, 'storageKey'>) {
-  await fs.rm(filePath(a), { force: true });
+  return { files, inlineCids };
 }

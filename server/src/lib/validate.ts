@@ -34,3 +34,34 @@ export const pageMeta = (page: number, pageSize: number, total: number) => ({
   total,
   totalPages: Math.max(1, Math.ceil(total / pageSize)),
 });
+
+/** Optional text: trims, turns "" into null, keeps undefined as "not sent". */
+export const optionalText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .nullish()
+    .transform((v) => (v === undefined ? undefined : v ? v : null));
+
+/** Optional id reference: "" or null clears it, undefined leaves it unchanged. */
+export const optionalId = z
+  .string()
+  .max(50)
+  .nullish()
+  .transform((v) => (v === undefined ? undefined : v ? v : null));
+
+/** Optional date (ISO string or yyyy-mm-dd); "" or null clears it. */
+export const optionalDate = z
+  .union([z.string(), z.null()])
+  .optional()
+  .transform((v, ctx) => {
+    if (v === undefined) return undefined;
+    if (v === null || v === '') return null;
+    const d = new Date(v);
+    if (Number.isNaN(d.getTime())) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Invalid date' });
+      return z.NEVER;
+    }
+    return d;
+  });

@@ -2,86 +2,98 @@ import { api, cleanParams } from '@/app/api';
 import type {
   BulkContactAction,
   Contact,
-  ContactDetail,
   ContactInput,
-  ContactStatus,
+  ContactOption,
   ImportResult,
+  LifecycleStage,
   PageParams,
   Paginated,
-  Tag,
+  LinkedInStatus,
 } from '@/types';
 
-export interface ContactQuery extends PageParams {
-  status?: ContactStatus | '';
-  tagId?: string;
-  listId?: string;
+export interface LinkedInLookup {
+  linkedinUrl: string;
+  /** A contact with this profile already exists. */
+  existing: { id: string; firstName: string; lastName: string | null } | null;
+  result: {
+    firstName: string | null;
+    lastName: string | null;
+    email: string | null;
+    phone: string | null;
+    jobTitle: string | null;
+    city: string | null;
+    country: string | null;
+    company: { name: string; domain: string | null; industry: string | null; size: string | null; city: string | null; country: string | null } | null;
+    source: 'apollo' | 'link';
+    note: string | null;
+  } | null;
+  /** The company in this CRM (id) or one to create on save (id null). */
+  company?: { id: string | null; name: string } | null;
 }
 
-const AFFECTED = ['Contact', 'Tag', 'List', 'Dashboard'] as const;
+export interface ContactQuery extends PageParams {
+  lifecycle?: LifecycleStage | '';
+  ownerId?: string;
+  companyId?: string;
+  linkedin?: LinkedInStatus | 'nolink' | '';
+}
 
 export const contactsApi = api.injectEndpoints({
   endpoints: (build) => ({
     getContacts: build.query<Paginated<Contact>, ContactQuery>({
       query: (params) => ({ url: '/contacts', params: cleanParams(params) }),
-      providesTags: (result) => [
+      providesTags: (r) => [
         { type: 'Contact', id: 'LIST' },
-        ...(result?.data.map((c) => ({ type: 'Contact' as const, id: c.id })) ?? []),
+        ...(r?.data.map((c) => ({ type: 'Contact' as const, id: c.id })) ?? []),
       ],
     }),
-    getContact: build.query<ContactDetail, string>({
+    getContactOptions: build.query<ContactOption[], { search?: string; companyId?: string }>({
+      query: (params) => ({ url: '/contacts/options', params: cleanParams(params) }),
+      providesTags: [{ type: 'Contact', id: 'LIST' }],
+    }),
+    getContact: build.query<Contact, string>({
       query: (id) => `/contacts/${id}`,
       providesTags: (_r, _e, id) => [{ type: 'Contact', id }],
     }),
     createContact: build.mutation<Contact, ContactInput>({
       query: (body) => ({ url: '/contacts', method: 'POST', body }),
-      invalidatesTags: [...AFFECTED],
+      invalidatesTags: [{ type: 'Contact', id: 'LIST' }, 'Company'],
     }),
-    updateContact: build.mutation<Contact, { id: string } & Partial<ContactInput>>({
+    updateContact: build.mutation<Contact, Partial<ContactInput> & { id: string }>({
       query: ({ id, ...body }) => ({ url: `/contacts/${id}`, method: 'PATCH', body }),
-      invalidatesTags: [...AFFECTED],
+      invalidatesTags: (_r, _e, { id }) => [{ type: 'Contact', id }, { type: 'Contact', id: 'LIST' }, 'Company', 'Deal'],
     }),
     deleteContact: build.mutation<void, string>({
       query: (id) => ({ url: `/contacts/${id}`, method: 'DELETE' }),
-      invalidatesTags: [...AFFECTED],
+      invalidatesTags: [{ type: 'Contact', id: 'LIST' }, 'Company', 'Deal', 'Activity'],
     }),
-    bulkContacts: build.mutation<{ affected: number }, BulkContactAction>({
+    bulkContacts: build.mutation<{ affected: number; skipped: number }, BulkContactAction>({
       query: (body) => ({ url: '/contacts/bulk', method: 'POST', body }),
-      invalidatesTags: [...AFFECTED],
+      invalidatesTags: ['Contact', 'Company', 'Deal', 'Activity'],
     }),
-    importContacts: build.mutation<ImportResult, { file: File; listId?: string; tags?: string }>({
-      query: ({ file, listId, tags }) => {
+    lookupLinkedIn: build.query<LinkedInLookup, string>({
+      query: (url) => ({ url: '/contacts/lookup-linkedin', params: { url } }),
+      keepUnusedDataFor: 0,
+    }),
+    importContacts: build.mutation<ImportResult, File>({
+      query: (file) => {
         const form = new FormData();
         form.append('file', file);
-        if (listId) form.append('listId', listId);
-        if (tags) form.append('tags', tags);
         return { url: '/contacts/import', method: 'POST', body: form };
       },
-      invalidatesTags: [...AFFECTED],
-    }),
-    getTags: build.query<Tag[], void>({
-      query: () => '/tags',
-      providesTags: [{ type: 'Tag', id: 'LIST' }],
-    }),
-    createTag: build.mutation<Tag, { name: string }>({
-      query: (body) => ({ url: '/tags', method: 'POST', body }),
-      invalidatesTags: [{ type: 'Tag', id: 'LIST' }],
-    }),
-    deleteTag: build.mutation<void, string>({
-      query: (id) => ({ url: `/tags/${id}`, method: 'DELETE' }),
-      invalidatesTags: [{ type: 'Tag', id: 'LIST' }, { type: 'Contact' }],
+      invalidatesTags: ['Contact', 'Company'],
     }),
   }),
 });
 
 export const {
   useGetContactsQuery,
+  useGetContactOptionsQuery,
   useGetContactQuery,
   useCreateContactMutation,
   useUpdateContactMutation,
   useDeleteContactMutation,
   useBulkContactsMutation,
   useImportContactsMutation,
-  useGetTagsQuery,
-  useCreateTagMutation,
-  useDeleteTagMutation,
+  useLazyLookupLinkedInQuery,
 } = contactsApi;

@@ -49,10 +49,9 @@ function validateMysqlUrl(val: string, ctx: z.RefinementCtx) {
   }
 }
 
-const bool = z
-  .string()
-  .optional()
-  .transform((v) => v === 'true' || v === '1');
+/** An empty value in .env (KEY="") means "not set". */
+const blankAsUnset = <T extends z.ZodTypeAny>(inner: T) =>
+  z.preprocess((v) => (typeof v === 'string' ? v.trim() || undefined : v), inner.optional());
 
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
@@ -60,29 +59,31 @@ const schema = z.object({
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required').superRefine(validateMysqlUrl),
   JWT_SECRET: z.string().min(16, 'JWT_SECRET must be at least 16 characters'),
   JWT_EXPIRES_IN: z.string().default('7d'),
-  TRACKING_SECRET: z.string().min(16, 'TRACKING_SECRET must be at least 16 characters'),
-  /** Encrypts stored SMTP passwords. Changing it makes saved sender passwords unreadable. */
-  ENCRYPTION_KEY: z.string().min(16, 'ENCRYPTION_KEY must be at least 16 characters'),
-  /** Optional: the SDK also picks up `ant auth login` credentials when this is unset. */
+  /** Public URL of the web app. Invite links point here. */
+  CLIENT_URL: z.string().url().default('http://localhost:5173'),
+  /** How long an invite link stays valid. */
+  INVITE_TTL_DAYS: z.coerce.number().int().positive().max(90).default(7),
+
+  /** Public URL of this API, used in email open/click tracking and unsubscribe links. */
+  PUBLIC_API_URL: z.string().url().default('http://localhost:5050'),
+  /** Encrypts saved SMTP passwords. Any long random string; changing it makes saved passwords unreadable. */
+  ENCRYPTION_KEY: blankAsUnset(z.string().min(32, 'ENCRYPTION_KEY must be at least 32 characters')),
+  /** Signs tracking and unsubscribe links so they can't be forged. */
+  TRACKING_SECRET: blankAsUnset(z.string().min(16, 'TRACKING_SECRET must be at least 16 characters')),
+
+  /** Claude API key for AI-written messages. Optional: without it, AI buttons explain how to set it up. */
   ANTHROPIC_API_KEY: z.string().optional(),
   AI_MODEL: z.string().default('claude-opus-5-5'),
-  /** Where uploaded attachments are stored (relative to the server folder, or absolute). */
-  UPLOAD_DIR: z.string().default('uploads'),
-  MAX_UPLOAD_MB: z.coerce.number().positive().max(50).default(10),
-  PUBLIC_API_URL: z.string().url().default('http://localhost:5050'),
-  CLIENT_URL: z.string().url().default('http://localhost:5173'),
-  SMTP_HOST: z.string().default('localhost'),
-  SMTP_PORT: z.coerce.number().int().positive().default(1025),
-  SMTP_SECURE: bool,
-  SMTP_USER: z.string().optional(),
-  SMTP_PASS: z.string().optional(),
-  MAIL_FROM_NAME: z.string().default('Email Automation'),
-  MAIL_FROM_EMAIL: z.string().email().default('hello@example.com'),
-  SEND_RATE_PER_SECOND: z.coerce.number().int().positive().default(10),
-  RUN_WORKERS_IN_API: z
-    .string()
-    .optional()
-    .transform((v) => v === undefined || v === 'true' || v === '1'),
+
+  /** Apollo.io API key: fills in a contact from a LinkedIn link. Optional: without it only the name is filled. */
+  APOLLO_API_KEY: z.string().optional(),
+
+  /** The background sender (campaign steps, AI drafts). Turn off to run the API without sending anything. */
+  WORKER_ENABLED: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
+  WORKER_INTERVAL_SECONDS: z.coerce.number().int().min(5).max(3600).default(30),
 });
 
 const parsed = schema.safeParse(process.env);
@@ -97,10 +98,10 @@ if (!parsed.success) {
 
 export const env = {
   ...parsed.data,
+  CLIENT_URL: parsed.data.CLIENT_URL.replace(/\/+$/, ''),
   PUBLIC_API_URL: parsed.data.PUBLIC_API_URL.replace(/\/+$/, ''),
-  UPLOAD_DIR: path.isAbsolute(parsed.data.UPLOAD_DIR)
-    ? parsed.data.UPLOAD_DIR
-    : path.resolve(serverRoot, parsed.data.UPLOAD_DIR),
+  ANTHROPIC_API_KEY: parsed.data.ANTHROPIC_API_KEY?.trim() || undefined,
+  APOLLO_API_KEY: parsed.data.APOLLO_API_KEY?.trim() || undefined,
 };
 
 export const isProd = env.NODE_ENV === 'production';
