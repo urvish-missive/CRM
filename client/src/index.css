@@ -2,6 +2,38 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Thin scrollbars in the theme colour, everywhere. */
+@layer base {
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  /* The clear border makes the bar look 4px wide while staying easy to grab. */
+  ::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 9999px;
+    background: theme('colors.brand.300') content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover,
+  ::-webkit-scrollbar-thumb:active {
+    background: theme('colors.brand.500') content-box;
+  }
+  ::-webkit-scrollbar-button {
+    display: none;
+  }
+  /* Firefox. Kept apart because these properties switch the styles above off in Chrome and Edge. */
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: theme('colors.brand.300') transparent;
+    }
+  }
+}
+
 @layer components {
   .card {
     @apply rounded-xl border border-slate-200 bg-white shadow-sm;
@@ -37,6 +69,10 @@
   }
   .table-base th {
     @apply bg-slate-50 px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-slate-500;
+  }
+  /* Headings of number and action columns line up with their cells. */
+  .table-base th.text-right {
+    text-align: right;
   }
   .table-base td {
     @apply whitespace-nowrap px-4 py-3 text-slate-700;

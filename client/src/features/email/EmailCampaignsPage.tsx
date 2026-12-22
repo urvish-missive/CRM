@@ -4,12 +4,14 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  Copy,
   Eye,
   LayoutTemplate,
   Linkedin,
   Mail,
   MousePointerClick,
   Pause,
+  Pencil,
   Play,
   Plus,
   Reply,
@@ -26,7 +28,7 @@ import { EmptyState, Field, Modal, PageHeader, PageLoader, Pagination, Spinner, 
 import { ContactPicker } from '@/components/pickers';
 import { usePermissions } from '@/hooks/usePermissions';
 import { cn, formatDate, formatDue, getErrorMessage, personName } from '@/lib/utils';
-import type { CampaignDetail, CampaignStep, EnrollmentStatus } from '@/types';
+import type { Campaign, CampaignDetail, CampaignStep, EnrollmentStatus } from '@/types';
 import {
   useCreateCampaignMutation,
   useDeleteCampaignMutation,
@@ -67,11 +69,81 @@ function stepSummary(steps: CampaignStep[]) {
   return [email && `${email} email`, li && `${li} LinkedIn`].filter(Boolean).join(' + ') + (steps.length > 1 ? ' steps' : ' step');
 }
 
+/** Start, pause, copy and delete, shared by the campaigns table and the campaign page. */
+function useCampaignActions() {
+  const [startCampaign] = useStartCampaignMutation();
+  const [pauseCampaign] = usePauseCampaignMutation();
+  const [deleteCampaign] = useDeleteCampaignMutation();
+  const [createCampaign] = useCreateCampaignMutation();
+  const { canEdit } = usePermissions();
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  /** Runs one action and reports how it went; true when it worked. */
+  const run = async (c: Campaign, action: () => Promise<unknown>, ok: string) => {
+    setBusyId(c.id);
+    try {
+      await action();
+      toast.success(ok);
+      return true;
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+      return false;
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const start = async (c: Campaign) => {
+    const draft = c.status === 'DRAFT';
+    const wait = c.steps[0]?.delayDays;
+    const ok = await confirmDialog(
+      draft
+        ? {
+            title: `Start "${c.name}"?`,
+            message: `The first step goes to ${c.stats.enrolled} contact(s) ${wait ? `after ${wait} day(s)` : 'as soon as possible'}, ${scheduleSummary(c)}.`,
+            confirmLabel: 'Start campaign',
+            danger: false,
+          }
+        : { title: `Resume "${c.name}"?`, message: 'Sending picks up where it stopped.', confirmLabel: 'Resume', danger: false },
+    );
+    return ok && run(c, () => startCampaign(c.id).unwrap(), draft ? 'Campaign started' : 'Campaign resumed');
+  };
+
+  const pause = (c: Campaign) => run(c, () => pauseCampaign(c.id).unwrap(), 'Campaign paused');
+
+  const remove = async (c: Campaign) =>
+    (await confirmDialog({ title: `Delete "${c.name}"?`, message: "Emails already sent stay on the contacts' history." })) &&
+    run(c, () => deleteCampaign(c.id).unwrap(), 'Campaign deleted');
+
+  /** A new draft with the same steps and schedule, without contacts or a start date. */
+  const duplicate = (c: Campaign) =>
+    run(
+      c,
+      () =>
+        createCampaign({
+          name: `Copy of ${c.name}`.slice(0, 150),
+          // A teammate's mailbox can't be used for your own copy.
+          senderId: c.sender?.active && canEdit(c.sender.ownerId) ? c.senderId : null,
+          aiBrief: c.aiBrief,
+          sendDays: c.sendDays,
+          sendFrom: c.sendFrom,
+          sendTo: c.sendTo,
+          timezone: c.timezone,
+          steps: stripIds(c.steps),
+        }).unwrap(),
+      'Copy created as a draft',
+    );
+
+  return { start, pause, remove, duplicate, busyId };
+}
+
 // ---------------- List ----------------
 
 function CampaignList({ onOpen }: { onOpen: (id: string) => void }) {
   const { data: campaigns = [], isLoading } = useGetCampaignsQuery(undefined, { pollingInterval: 30_000 });
   const [creating, setCreating] = useState(false);
+  const { canEdit } = usePermissions();
+  const { start, pause, remove, duplicate, busyId } = useCampaignActions();
   return (
     <div className="page-fill">
       <PageHeader
@@ -113,6 +185,7 @@ function CampaignList({ onOpen }: { onOpen: (id: string) => void }) {
                   <th className="text-right">Sent</th>
                   <th className="text-right">Opened</th>
                   <th className="text-right">Replied</th>
+                  <th className="sticky right-0 z-20 w-44 bg-slate-50 text-right shadow-[inset_1px_0_0_#e2e8f0,inset_0_-1px_0_#e2e8f0]">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -132,6 +205,62 @@ function CampaignList({ onOpen }: { onOpen: (id: string) => void }) {
                     <td className="text-right tabular-nums">{c.stats.sent}</td>
                     <td className="text-right tabular-nums">{pct(c.stats.opened, c.stats.sent)}</td>
                     <td className="text-right tabular-nums">{c.stats.replied}</td>
+                    {/* The row itself opens the campaign, so clicks on the buttons stop here. */}
+                    <td className="sticky right-0 cursor-default bg-white shadow-[inset_1px_0_0_#f1f5f9]" onClick={(e) => e.stopPropagation()}>
+                      <div className="flex items-center justify-end gap-1">
+                        {busyId === c.id && <Spinner />}
+                        {canEdit(c.ownerId) && (c.status === 'DRAFT' || c.status === 'PAUSED') && (
+                          <button
+                            className="btn-ghost btn-sm text-emerald-700 hover:bg-emerald-50"
+                            disabled={busyId !== null}
+                            onClick={() => void start(c)}
+                            aria-label={`${c.status === 'DRAFT' ? 'Start' : 'Resume'} ${c.name}`}
+                            title={c.status === 'DRAFT' ? 'Start' : 'Resume'}
+                          >
+                            <Play className="h-4 w-4" />
+                          </button>
+                        )}
+                        {canEdit(c.ownerId) && c.status === 'ACTIVE' && (
+                          <button
+                            className="btn-ghost btn-sm text-amber-700 hover:bg-amber-50"
+                            disabled={busyId !== null}
+                            onClick={() => void pause(c)}
+                            aria-label={`Pause ${c.name}`}
+                            title="Pause"
+                          >
+                            <Pause className="h-4 w-4" />
+                          </button>
+                        )}
+                        <button
+                          className="btn-ghost btn-sm"
+                          onClick={() => onOpen(c.id)}
+                          aria-label={`${canEdit(c.ownerId) ? 'Edit' : 'View'} ${c.name}`}
+                          title={canEdit(c.ownerId) ? 'Edit' : 'View'}
+                        >
+                          {canEdit(c.ownerId) ? <Pencil className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                        </button>
+                        <button
+                          className="btn-ghost btn-sm"
+                          disabled={busyId !== null}
+                          onClick={() => void duplicate(c)}
+                          aria-label={`Duplicate ${c.name}`}
+                          title="Duplicate"
+                        >
+                          <Copy className="h-4 w-4" />
+                        </button>
+                        {canEdit(c.ownerId) && (
+                          <button
+                            className="btn-ghost btn-sm text-red-600 hover:bg-red-50"
+                            disabled={busyId !== null || c.status === 'ACTIVE'}
+                            onClick={() => void remove(c)}
+                            aria-label={`Delete ${c.name}`}
+                            title={c.status === 'ACTIVE' ? 'Pause the campaign before deleting it' : 'Delete'}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -235,38 +364,13 @@ function CampaignView({ id, onBack }: { id: string; onBack: () => void }) {
   const [status, setStatus] = useState<EnrollmentStatus | ''>('');
   const { data: c, isLoading, error } = useGetCampaignQuery({ id, page, status }, { pollingInterval: 20_000 });
   const { canEdit } = usePermissions();
-  const [start, { isLoading: starting }] = useStartCampaignMutation();
-  const [pause, { isLoading: pausing }] = usePauseCampaignMutation();
-  const [remove] = useDeleteCampaignMutation();
+  const { start, pause, remove, busyId } = useCampaignActions();
   const [adding, setAdding] = useState(false);
 
   if (isLoading) return <PageLoader />;
   if (error || !c) return <p className="card p-6 text-sm text-red-600">{getErrorMessage(error, 'Campaign not found')}</p>;
   const editable = canEdit(c.ownerId);
   const s = c.stats;
-
-  const run = async (p: Promise<unknown>, ok: string) => {
-    try {
-      await p;
-      toast.success(ok);
-    } catch (err) {
-      toast.error(getErrorMessage(err));
-    }
-  };
-
-  const onStart = async () => {
-    const first = c.steps[0];
-    const ok =
-      c.status === 'DRAFT'
-        ? await confirmDialog({
-            title: `Start "${c.name}"?`,
-            message: `The first step goes to ${s.enrolled} contact(s) ${first?.delayDays ? `after ${first.delayDays} day(s)` : 'as soon as possible'}, ${scheduleSummary(c)}.`,
-            confirmLabel: 'Start campaign',
-            danger: false,
-          })
-        : await confirmDialog({ title: 'Resume this campaign?', message: 'Sending picks up where it stopped.', confirmLabel: 'Resume', danger: false });
-    if (ok) void run(start(c.id).unwrap(), c.status === 'DRAFT' ? 'Campaign started' : 'Campaign resumed');
-  };
 
   return (
     <div>
@@ -292,12 +396,12 @@ function CampaignView({ id, onBack }: { id: string; onBack: () => void }) {
               </button>
             )}
             {(c.status === 'DRAFT' || c.status === 'PAUSED') && (
-              <button className="btn-primary" disabled={starting} onClick={onStart}>
-                {starting ? <Spinner /> : <Play className="h-4 w-4" />} {c.status === 'DRAFT' ? 'Start' : 'Resume'}
+              <button className="btn-primary" disabled={busyId === c.id} onClick={() => void start(c)}>
+                {busyId === c.id ? <Spinner /> : <Play className="h-4 w-4" />} {c.status === 'DRAFT' ? 'Start' : 'Resume'}
               </button>
             )}
             {c.status === 'ACTIVE' && (
-              <button className="btn-secondary" disabled={pausing} onClick={() => void run(pause(c.id).unwrap(), 'Campaign paused')}>
+              <button className="btn-secondary" disabled={busyId === c.id} onClick={() => void pause(c)}>
                 <Pause className="h-4 w-4" /> Pause
               </button>
             )}
@@ -306,13 +410,7 @@ function CampaignView({ id, onBack }: { id: string; onBack: () => void }) {
                 className="btn-ghost"
                 aria-label="Delete campaign"
                 onClick={async () => {
-                  if (
-                    await confirmDialog({ title: `Delete "${c.name}"?`, message: "Emails already sent stay on the contacts' history." })
-                  )
-                    void remove(c.id)
-                      .unwrap()
-                      .then(onBack)
-                      .catch((e) => toast.error(getErrorMessage(e)));
+                  if (await remove(c)) onBack();
                 }}
               >
                 <Trash2 className="h-4 w-4" />
