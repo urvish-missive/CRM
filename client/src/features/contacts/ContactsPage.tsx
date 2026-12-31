@@ -8,7 +8,15 @@ import { usePermissions } from '@/hooks/usePermissions';
 import { cn, formatDate, getErrorMessage, lifecycleHelp, lifecycleLabels, personName } from '@/lib/utils';
 import type { BulkContactAction, Contact, LifecycleStage } from '@/types';
 import { useGetTeamQuery } from '@/features/team/teamApi';
-import { useBulkContactsMutation, useDeleteContactMutation, useGetContactSourcesQuery, useGetContactsQuery, useUpdateContactMutation, type ContactSort } from './contactsApi';
+import {
+  useBulkContactsMutation,
+  useDeleteContactMutation,
+  useGetContactCountriesQuery,
+  useGetContactSourcesQuery,
+  useGetContactsQuery,
+  useUpdateContactMutation,
+  type ContactSort,
+} from './contactsApi';
 import { AddToCampaignModal } from '@/features/email/AddToCampaignModal';
 import { QueueLinkedInModal } from '@/features/linkedin/QueueLinkedInModal';
 import { ContactFormModal } from './ContactFormModal';
@@ -22,6 +30,7 @@ export default function ContactsPage() {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [source, setSource] = useState('');
+  const [country, setCountry] = useState('');
   const [sort, setSort] = useState<{ by: ContactSort; dir: SortDir }>({ by: 'added', dir: 'desc' });
   const changeSort = (next: typeof sort) => {
     setSort(next);
@@ -49,8 +58,10 @@ export default function ContactsPage() {
   const debouncedSearch = useDebounce(search);
   const { data: team = [] } = useGetTeamQuery();
   const { data: sources = [] } = useGetContactSourcesQuery();
-  // Keep the chosen source listed even when its last contact was just changed or deleted.
+  const { data: countries = [] } = useGetContactCountriesQuery();
+  // Keep the chosen source and country listed even when their last contact was just changed or deleted.
   const sourceOptions = source && !sources.includes(source) ? [source, ...sources] : sources;
+  const countryOptions = country && !countries.includes(country) ? [country, ...countries] : countries;
 
   const { data, isLoading, isFetching, error } = useGetContactsQuery({
     page,
@@ -58,6 +69,7 @@ export default function ContactsPage() {
     search: debouncedSearch,
     lifecycle,
     source,
+    country,
     sort: sort.by,
     dir: sort.dir,
   });
@@ -66,7 +78,7 @@ export default function ContactsPage() {
   useEffect(() => {
     setPage(1);
     setSelected(new Set());
-  }, [debouncedSearch, lifecycle, source]);
+  }, [debouncedSearch, lifecycle, source, country]);
 
   const rows = useMemo(() => data?.data ?? [], [data]);
   const selectable = rows.filter((r) => canEdit(r.ownerId));
@@ -184,6 +196,14 @@ export default function ContactsPage() {
               </option>
             ))}
           </select>
+          <select className="input w-auto max-w-[16rem]" value={country} onChange={(e) => setCountry(e.target.value)} aria-label="Country">
+            <option value="">All countries</option>
+            {countryOptions.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
           {ids.length > 0 && (
             <select className="input w-auto" value="" disabled={bulkBusy} onChange={(e) => void onBulk(e.target.value)} aria-label="Bulk actions">
               <option value="">{ids.length} selected…</option>
@@ -222,7 +242,7 @@ export default function ContactsPage() {
         ) : !rows.length ? (
           <EmptyState
             icon={Users}
-            title={debouncedSearch || lifecycle || source ? 'No matching contacts' : 'No contacts yet'}
+            title={debouncedSearch || lifecycle || source || country ? 'No matching contacts' : 'No contacts yet'}
             description="Add contacts one by one, or import a CSV from your spreadsheet or old CRM."
             action={
               <button className="btn-primary" onClick={() => setFormOpen(true)}>
@@ -247,6 +267,7 @@ export default function ContactsPage() {
                   <SortHeader label="Company" column="company" sort={sort} onSort={changeSort} />
                   <SortHeader label="Stage" column="stage" sort={sort} onSort={changeSort} />
                   <SortHeader label="Phone" column="phone" sort={sort} onSort={changeSort} />
+                  <SortHeader label="Country" column="country" sort={sort} onSort={changeSort} />
                   <SortHeader label="Added" column="added" sort={sort} onSort={changeSort} first="desc" />
                   <th className="sticky right-0 z-20 w-24 bg-slate-50 text-right shadow-[inset_1px_0_0_#e2e8f0,inset_0_-1px_0_#e2e8f0,8px_0_0_#f8fafc]">Actions</th>
                 </tr>
@@ -324,6 +345,9 @@ export default function ContactsPage() {
                       ) : (
                         <span className="text-slate-400">—</span>
                       )}
+                    </td>
+                    <td className="max-w-[12rem] truncate" title={c.company?.country ?? undefined}>
+                      {c.company?.country || <span className="text-slate-400">—</span>}
                     </td>
                     <td className="whitespace-nowrap">{formatDate(c.createdAt, false)}</td>
                     <td className="sticky right-0 bg-white shadow-[inset_1px_0_0_#f1f5f9,8px_0_0_#fff]">

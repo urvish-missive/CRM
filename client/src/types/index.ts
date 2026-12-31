@@ -163,7 +163,7 @@ export interface Contact {
   ownerId: string | null;
   owner: UserSummary | null;
   companyId: string | null;
-  company: Option | null;
+  company: (Option & { country?: string | null }) | null;
   dealCount: number;
   createdAt: string;
   updatedAt: string;
