@@ -1,11 +1,10 @@
 import { useState } from 'react';
-import { Copy, Linkedin, ListPlus, Mail, Sparkles } from 'lucide-react';
+import { Copy, Linkedin, Mail, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { Field, Modal, Spinner } from '@/components/ui';
 import { cn, getErrorMessage, personName } from '@/lib/utils';
 import type { Contact, LinkedInKind, StepChannel } from '@/types';
 import { CONNECT_NOTE_LIMIT, copyAndOpen } from '@/features/email/outreach';
-import { useAddLinkedInMessageMutation } from '@/features/linkedin/linkedinApi';
 import { useWriteWithAiMutation } from './aiApi';
 
 type Kind = 'EMAIL' | LinkedInKind;
@@ -26,7 +25,6 @@ export function AiWriterModal({ open, onClose, contact }: { open: boolean; onClo
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
   const [write, { isLoading }] = useWriteWithAiMutation();
-  const [queue, { isLoading: queuing }] = useAddLinkedInMessageMutation();
   const channel: StepChannel = kind === 'EMAIL' ? 'EMAIL' : 'LINKEDIN';
 
   const generate = async () => {
@@ -41,16 +39,6 @@ export function AiWriterModal({ open, onClose, contact }: { open: boolean; onClo
       }).unwrap();
       setSubject(r.subject);
       setBody(r.body);
-    } catch (err) {
-      toast.error(getErrorMessage(err));
-    }
-  };
-
-  const addToQueue = async () => {
-    try {
-      await queue({ contactId: contact.id, kind: kind === 'CONNECT' ? 'CONNECT' : 'MESSAGE', message: body }).unwrap();
-      toast.success('Added to your LinkedIn queue');
-      onClose();
     } catch (err) {
       toast.error(getErrorMessage(err));
     }
@@ -78,14 +66,9 @@ export function AiWriterModal({ open, onClose, contact }: { open: boolean; onClo
                 </a>
               )
             ) : (
-              <>
-                <button className="btn-secondary" disabled={queuing || !contact.linkedinUrl} onClick={addToQueue}>
-                  <ListPlus className="h-4 w-4" /> Save to LinkedIn queue
-                </button>
-                <button className="btn-primary" disabled={!contact.linkedinUrl} onClick={() => void copyAndOpen(body, contact.linkedinUrl)}>
-                  <Linkedin className="h-4 w-4" /> Copy & open profile
-                </button>
-              </>
+              <button className="btn-primary" disabled={!contact.linkedinUrl} onClick={() => void copyAndOpen(body, contact.linkedinUrl)}>
+                <Linkedin className="h-4 w-4" /> Copy & open profile
+              </button>
             )}
           </>
         ) : undefined

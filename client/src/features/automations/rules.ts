@@ -4,13 +4,13 @@ import type { AutomationAction, AutomationInput, AutomationTrigger } from '@/typ
 export const triggers: Record<AutomationTrigger, { label: string; hint: string }> = {
   LEAD_CREATED: { label: 'A new lead is added', hint: 'By hand or from a website form. File imports do not count, so a big list never sets off hundreds of actions.' },
   FORM_SUBMITTED: { label: 'A form is filled in', hint: 'Your website form, or LinkedIn Lead Gen Forms sent through Zapier or Make.' },
-  OUTREACH_SENT: { label: 'A first message goes out', hint: 'A campaign email is sent, or you mark a LinkedIn message as sent.' },
+  OUTREACH_SENT: { label: 'A first message goes out', hint: 'A campaign email is sent.' },
   EMAIL_OPENED: { label: 'They open an email', hint: 'The first time only. Some mail apps open emails by themselves, so a click is a stronger sign.' },
   EMAIL_CLICKED: { label: 'They click a link in an email', hint: 'The first time only.' },
-  REPLIED: { label: 'They reply', hint: 'When someone presses "They replied" on the contact, campaign or LinkedIn page.' },
-  LINKEDIN_CONNECTED: { label: 'They connect on LinkedIn', hint: 'When you press "They accepted", or sync your connections on the LinkedIn page.' },
+  REPLIED: { label: 'They reply', hint: 'When someone presses "They replied" on the contact or campaign page.' },
+  LINKEDIN_CONNECTED: { label: 'They connect on LinkedIn', hint: 'When you set LinkedIn status to Connected on the contact.' },
   STAGE_CHANGED: { label: 'Their stage changes', hint: 'When someone on the team moves them to one of the stages below.' },
-  NO_ACTIVITY: { label: 'Nobody has been in touch for a while', hint: 'No email, LinkedIn message, call, meeting or finished follow-up. At most 25 leads per day for each rule.' },
+  NO_ACTIVITY: { label: 'Nobody has been in touch for a while', hint: 'No email, call, meeting or finished follow-up. At most 25 leads per day for each rule.' },
 };
 
 export const actionLabels: Record<AutomationAction['type'], string> = {
@@ -54,7 +54,7 @@ export function describeAction(a: AutomationAction, names: { campaign: (id: stri
     case 'ASSIGN_OWNER':
       return `Assign to ${names.user(a.ownerId)}`;
     case 'STOP_OUTREACH':
-      return 'Stop campaigns and queued LinkedIn messages';
+      return 'Stop all campaigns';
   }
 }
 
@@ -88,9 +88,9 @@ export const recipes: { about: string; rule: AutomationInput }[] = [
     rule: rule('Follow up on clicks', 'EMAIL_CLICKED', [{ type: 'FOLLOW_UP', subject: 'They clicked your link: call or message them', days: 1 }]),
   },
   {
-    about: 'Has a first message ready to send as soon as they accept.',
+    about: 'Reminds you to write to them as soon as they accept.',
     rule: rule('Message new connections', 'LINKEDIN_CONNECTED', [
-      { type: 'QUEUE_LINKEDIN', kind: 'MESSAGE', useAi: false, text: "Hi {{firstName|there}}, thanks for connecting! I'd love to hear what you're working on at the moment." },
+      { type: 'FOLLOW_UP', subject: 'They connected on LinkedIn: send them a message', days: 0 },
     ]),
   },
   {

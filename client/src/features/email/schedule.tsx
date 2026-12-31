@@ -132,8 +132,7 @@ export function ScheduleFields({ value, onChange, disabled }: { value: ScheduleV
         </div>
       </div>
       <p className="text-xs text-slate-500">
-        Emails go out {scheduleSummary(value)}. An email that falls due outside these hours waits for the next allowed time. LinkedIn steps go to the
-        queue straight away.
+        Emails go out {scheduleSummary(value)}. An email that falls due outside these hours waits for the next allowed time.
       </p>
     </div>
   );

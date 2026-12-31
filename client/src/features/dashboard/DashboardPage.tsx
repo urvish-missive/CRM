@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { AlertTriangle, Linkedin, Mail, MessageSquareReply, Plus, Send, Table2, Upload, Users } from 'lucide-react';
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { AlertTriangle, Mail, MessageSquareReply, Plus, Table2, Upload, Users } from 'lucide-react';
 import { Avatar, PageHeader, PageLoader, StatCard, lifecycleSelectClass } from '@/components/ui';
 import { usePermissions } from '@/hooks/usePermissions';
 import { cn, formatNumber, formatPercent, getErrorMessage, lifecycleHelp, lifecycleLabels, stageGroups, toDateInputValue } from '@/lib/utils';
@@ -9,9 +9,7 @@ import type { LifecycleStage, Period } from '@/types';
 import { AttentionSection } from '@/features/leads/AttentionSection';
 import { useGetDashboardQuery } from './dashboardApi';
 
-// Categorical slots 1 and 2 of the validated default palette (see the dataviz palette reference).
 const EMAIL = '#257de0';
-const LINKEDIN = '#f47230';
 const BAR = '#257de0';
 const GRID = '#e2e8f0';
 const AXIS = '#64748b';
@@ -73,7 +71,7 @@ export default function DashboardPage() {
     <div>
       <PageHeader
         title={`Hi ${user?.name.split(' ')[0] ?? 'there'}`}
-        description="Your clients and outreach across email and LinkedIn."
+        description="Your clients and outreach by email."
         actions={
           <>
             <Link to="/contacts?import=1" className="btn-secondary">
@@ -110,7 +108,7 @@ export default function DashboardPage() {
         {isFetching && <span className="text-xs text-slate-400">Updating…</span>}
       </div>
 
-      <div className={cn('grid gap-4 sm:grid-cols-2 xl:grid-cols-4', isFetching && 'opacity-70')}>
+      <div className={cn('grid gap-4 sm:grid-cols-3', isFetching && 'opacity-70')}>
         <StatCard
           label="Clients"
           value={formatNumber(clients.total)}
@@ -124,12 +122,6 @@ export default function DashboardPage() {
           icon={Mail}
         />
         <StatCard
-          label={`LinkedIn sent · ${when}`}
-          value={formatNumber(linkedin.connectSent + linkedin.messagesSent)}
-          sub={`${linkedin.connectSent} requests · ${linkedin.messagesSent} messages · ${linkedin.ready} ready to send`}
-          icon={Linkedin}
-        />
-        <StatCard
           label={`Replies · ${when}`}
           value={formatNumber(email.replied)}
           sub={email.unsubscribed ? `${email.unsubscribed} unsubscribed` : 'From email campaigns'}
@@ -137,13 +129,8 @@ export default function DashboardPage() {
         />
       </div>
 
-      {(data.followUps.overdue > 0 || data.followUps.today > 0 || linkedin.ready > 0 || email.failed > 0) && (
+      {(data.followUps.overdue > 0 || data.followUps.today > 0 || email.failed > 0) && (
         <div className="mt-4 flex flex-wrap gap-3 text-sm">
-          {linkedin.ready > 0 && (
-            <Link to="/linkedin" className="inline-flex items-center gap-2 rounded-lg bg-brand-50 px-3 py-2 text-brand-800 ring-1 ring-brand-200 hover:bg-brand-100">
-              <Send className="h-4 w-4" /> {linkedin.ready} LinkedIn message{linkedin.ready === 1 ? '' : 's'} ready to send
-            </Link>
-          )}
           {data.followUps.overdue > 0 && (
             <span className="inline-flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-amber-800 ring-1 ring-amber-200">
               <AlertTriangle className="h-4 w-4" /> {data.followUps.overdue} follow-up{data.followUps.overdue === 1 ? '' : 's'} overdue
@@ -208,8 +195,8 @@ export default function DashboardPage() {
         <section className="card p-5 xl:col-span-3">
           <div className="mb-4 flex items-start justify-between gap-3">
             <div>
-              <h2 className="text-sm font-semibold text-slate-900">Outreach per week</h2>
-              <p className="text-xs text-slate-500">Emails and LinkedIn requests or messages sent, last 8 weeks.</p>
+              <h2 className="text-sm font-semibold text-slate-900">Emails per week</h2>
+              <p className="text-xs text-slate-500">Campaign emails sent, last 8 weeks.</p>
             </div>
             <button className="btn-ghost btn-sm" onClick={() => setAsTable((t) => !t)} aria-pressed={asTable}>
               <Table2 className="h-3.5 w-3.5" /> {asTable ? 'Chart' : 'Table'}
@@ -222,7 +209,6 @@ export default function DashboardPage() {
                   <tr>
                     <th>Week of</th>
                     <th className="text-right">Email</th>
-                    <th className="text-right">LinkedIn</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -230,7 +216,6 @@ export default function DashboardPage() {
                     <tr key={w.week}>
                       <td>{w.label}</td>
                       <td className="text-right">{formatNumber(w.email)}</td>
-                      <td className="text-right">{formatNumber(w.linkedin)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -248,9 +233,7 @@ export default function DashboardPage() {
                     labelFormatter={(l) => `Week of ${l}`}
                     contentStyle={{ borderRadius: 8, borderColor: GRID, fontSize: 12 }}
                   />
-                  <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12, color: AXIS }} />
                   <Bar dataKey="email" name="Email" fill={EMAIL} radius={[4, 4, 0, 0]} maxBarSize={28} />
-                  <Bar dataKey="linkedin" name="LinkedIn" fill={LINKEDIN} radius={[4, 4, 0, 0]} maxBarSize={28} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -328,7 +311,7 @@ export default function DashboardPage() {
       <section className="card mt-6">
         <div className="border-b border-slate-100 px-5 py-4">
           <h2 className="text-sm font-semibold text-slate-900">Team activity · {when}</h2>
-          <p className="text-xs text-slate-500">Clients owned, outreach sent and notes logged by each teammate.</p>
+          <p className="text-xs text-slate-500">Clients owned, emails sent and notes logged by each teammate.</p>
         </div>
         <div className="table-scroll-box">
           <table className="table-base">
@@ -337,7 +320,6 @@ export default function DashboardPage() {
                 <th>Teammate</th>
                 <th className="text-right">Clients</th>
                 <th className="text-right">Emails</th>
-                <th className="text-right">LinkedIn</th>
                 <th className="text-right">Activities</th>
               </tr>
             </thead>
@@ -352,7 +334,6 @@ export default function DashboardPage() {
                   </td>
                   <td className="text-right">{formatNumber(t.contacts)}</td>
                   <td className="text-right">{formatNumber(t.emails)}</td>
-                  <td className="text-right">{formatNumber(t.linkedin)}</td>
                   <td className="text-right">{formatNumber(t.activities)}</td>
                 </tr>
               ))}

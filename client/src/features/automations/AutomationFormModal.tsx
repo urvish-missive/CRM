@@ -120,7 +120,7 @@ export function AutomationFormModal({ id, initial, onClose }: { id?: string; ini
               <li key={i} className="space-y-3 rounded-lg border border-slate-200 p-3">
                 <div className="flex items-center gap-2">
                   <select className="input" value={a.type} aria-label={`Action ${i + 1}`} onChange={(e) => setAction(i, newAction(e.target.value as AutomationAction['type']))}>
-                    {Object.entries(actionLabels).map(([k, v]) => (
+                    {Object.entries(actionLabels).filter(([k]) => k !== 'QUEUE_LINKEDIN').map(([k, v]) => (
                       <option key={k} value={k}>
                         {v}
                       </option>

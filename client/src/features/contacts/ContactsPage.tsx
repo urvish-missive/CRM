@@ -18,7 +18,6 @@ import {
   type ContactSort,
 } from './contactsApi';
 import { AddToCampaignModal } from '@/features/email/AddToCampaignModal';
-import { QueueLinkedInModal } from '@/features/linkedin/QueueLinkedInModal';
 import { ContactFormModal } from './ContactFormModal';
 import { WhatsAppLink } from './WhatsAppLink';
 import { ImportContactsModal } from './ImportContactsModal';
@@ -37,7 +36,7 @@ export default function ContactsPage() {
     setPage(1);
   };
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [outreach, setOutreach] = useState<'email' | 'linkedin' | null>(null);
+  const [addingToCampaign, setAddingToCampaign] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Contact | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
@@ -134,8 +133,8 @@ export default function ContactsPage() {
 
   const onBulk = async (value: string) => {
     if (!value || !ids.length) return;
-    if (value === 'campaign' || value === 'linkedin') {
-      setOutreach(value === 'campaign' ? 'email' : 'linkedin');
+    if (value === 'campaign') {
+      setAddingToCampaign(true);
     } else if (value === 'delete') {
       if (
         await confirmDialog({
@@ -209,7 +208,6 @@ export default function ContactsPage() {
               <option value="">{ids.length} selected…</option>
               <optgroup label="Outreach">
                 <option value="campaign">Add to email campaign…</option>
-                <option value="linkedin">Add to LinkedIn queue…</option>
               </optgroup>
               <optgroup label="Set stage">
                 {Object.entries(lifecycleLabels).map(([k, v]) => (
@@ -378,8 +376,7 @@ export default function ContactsPage() {
 
       <ContactFormModal open={formOpen} onClose={() => setFormOpen(false)} />
       <ContactFormModal open={Boolean(editing)} onClose={() => setEditing(null)} contact={editing} />
-      {outreach === 'email' && <AddToCampaignModal open contactIds={ids} onClose={() => setOutreach(null)} />}
-      {outreach === 'linkedin' && <QueueLinkedInModal open contactIds={ids} onClose={() => setOutreach(null)} />}
+      {addingToCampaign && <AddToCampaignModal open contactIds={ids} onClose={() => setAddingToCampaign(false)} />}
       <ImportContactsModal open={importOpen} onClose={() => setImportOpen(false)} />
     </div>
   );

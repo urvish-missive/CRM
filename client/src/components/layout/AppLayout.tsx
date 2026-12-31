@@ -4,20 +4,17 @@ import {
   Building2,
   LayoutDashboard,
   LineChart,
-  Linkedin,
   LogOut,
   Mail,
   Menu,
   Server,
   Settings,
   UserCog,
-  SquareKanban,
   Users,
   Zap,
 } from 'lucide-react';
 import { useAppDispatch, useAppSelector } from '@/app/hooks';
 import { loggedOut, selectCurrentUser, selectWorkspace } from '@/features/auth/authSlice';
-import { useGetLinkedInSummaryQuery } from '@/features/linkedin/linkedinApi';
 import { selectSidebarOpen, sidebarClosed, sidebarToggled } from '@/features/ui/uiSlice';
 import { useMeQuery } from '@/features/auth/authApi';
 import { cn, roleLabels } from '@/lib/utils';
@@ -25,11 +22,9 @@ import { cn, roleLabels } from '@/lib/utils';
 const nav = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/contacts', label: 'Contacts', icon: Users },
-  { to: '/board', label: 'Lead board', icon: SquareKanban },
   { to: '/companies', label: 'Companies', icon: Building2 },
   { to: '/email', label: 'Email campaigns', icon: Mail, end: true },
   { to: '/email/setup', label: 'Email setup', icon: Server },
-  { to: '/linkedin', label: 'LinkedIn', icon: Linkedin, badge: 'linkedin' as const },
   { to: '/automations', label: 'Automations', icon: Zap },
   { to: '/team', label: 'Team', icon: UserCog },
   { to: '/settings', label: 'Settings', icon: Settings },
@@ -42,7 +37,6 @@ export function AppLayout() {
   const location = useLocation();
   const workspace = useAppSelector(selectWorkspace);
   useMeQuery(); // validates the stored session on load
-  const { data: linkedin } = useGetLinkedInSummaryQuery(undefined, { pollingInterval: 120_000 });
 
   useEffect(() => {
     dispatch(sidebarClosed());
@@ -68,7 +62,7 @@ export function AppLayout() {
           </span>
         </div>
         <nav className="flex-1 space-y-0.5 overflow-y-auto p-3">
-          {nav.map(({ to, label, icon: Icon, end, badge }) => (
+          {nav.map(({ to, label, icon: Icon, end }) => (
             <NavLink
               key={to}
               to={to}
@@ -87,17 +81,6 @@ export function AppLayout() {
                   {isActive && <span className="absolute inset-y-1.5 left-0 w-1 rounded-r-full bg-gradient-to-b from-red-500 to-orange-500" />}
                   <Icon className={cn('h-4 w-4', isActive && 'text-brand-600')} />
                   {label}
-                  {badge === 'linkedin' && (linkedin?.ready ?? 0) > 0 && (
-                    <span
-                      className={cn(
-                        'ml-auto rounded-full px-1.5 text-xs font-semibold',
-                        isActive ? 'bg-brand-100 text-brand-700' : 'bg-sky-100 text-sky-700',
-                      )}
-                      title="LinkedIn messages ready for you to send"
-                    >
-                      {linkedin!.ready}
-                    </span>
-                  )}
                 </>
               )}
             </NavLink>

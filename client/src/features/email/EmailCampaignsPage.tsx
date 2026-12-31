@@ -148,7 +148,7 @@ function CampaignList({ onOpen }: { onOpen: (id: string) => void }) {
     <div className="page-fill">
       <PageHeader
         title="Email campaigns"
-        description="One-off emails and automatic follow-up sequences, sent from your own mailbox. Steps can also queue LinkedIn messages."
+        description="One-off emails and automatic follow-up sequences, sent from your own mailbox."
         actions={
           <>
             <Link className="btn-secondary" to="/email/setup">
@@ -420,13 +420,12 @@ function CampaignView({ id, onBack }: { id: string; onBack: () => void }) {
         )}
       </div>
 
-      <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
+      <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
         <StatCard label="Contacts" value={s.enrolled} icon={Users} sub={`${s.active} in progress`} />
         <StatCard label="Emails sent" value={s.sent} icon={Send} />
         <StatCard label="Opened" value={pct(s.opened, s.sent)} icon={Eye} sub={`${s.opened} emails`} />
         <StatCard label="Clicked" value={pct(s.clicked, s.sent)} icon={MousePointerClick} sub={`${s.clicked} emails`} />
         <StatCard label="Replied" value={s.replied} icon={Reply} sub={`${pct(s.replied, s.enrolled)} of contacts`} />
-        <StatCard label="LinkedIn tasks" value={s.linkedin} icon={Linkedin} />
       </div>
 
       <div className="grid gap-6 xl:grid-cols-5">
@@ -499,19 +498,17 @@ function CampaignEditor({ campaign, editable }: { campaign: CampaignDetail; edit
       [next[i], next[i + d]] = [next[i + d]!, next[i]!];
       return next;
     });
-  const addStep = (channel: StepDraft['channel']) =>
+  const addStep = () =>
     setSteps((all) => [
       ...all,
-      channel === 'EMAIL'
-        ? {
-            channel,
-            linkedinKind: null,
-            delayDays: all.length ? 3 : 0,
-            subject: 'Re: quick question, {{firstName}}',
-            body: 'Hi {{firstName|there}},\n\n\n\n{{senderName}}',
-            aiPersonalize: false,
-          }
-        : { channel, linkedinKind: 'CONNECT', delayDays: all.length ? 2 : 0, subject: null, body: 'Hi {{firstName}}, ', aiPersonalize: true },
+      {
+        channel: 'EMAIL',
+        linkedinKind: null,
+        delayDays: all.length ? 3 : 0,
+        subject: 'Re: quick question, {{firstName}}',
+        body: 'Hi {{firstName|there}},\n\n\n\n{{senderName}}',
+        aiPersonalize: false,
+      },
     ]);
 
   const save = async () => {
@@ -718,11 +715,8 @@ function CampaignEditor({ campaign, editable }: { campaign: CampaignDetail; edit
       </ol>
       {!stepsLocked && steps.length < 10 && (
         <div className="mt-4 flex flex-wrap gap-2">
-          <button className="btn-secondary btn-sm" onClick={() => addStep('EMAIL')}>
+          <button className="btn-secondary btn-sm" onClick={addStep}>
             <Plus className="h-4 w-4" /> Email step
-          </button>
-          <button className="btn-secondary btn-sm" onClick={() => addStep('LINKEDIN')}>
-            <Plus className="h-4 w-4" /> LinkedIn step
           </button>
         </div>
       )}

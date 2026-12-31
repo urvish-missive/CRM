@@ -1,7 +1,7 @@
 # Sales CRM
 
 A self-hosted CRM for a sales team: one shared workspace with roles, companies, contacts, a drag-and-drop deal
-pipeline, calls/meetings/notes/tasks on every record, a sales dashboard, email campaigns, a LinkedIn outreach queue and
+pipeline, calls/meetings/notes/tasks on every record, a sales dashboard, email campaigns and
 an AI message writer.
 
 > This project used to be **Mailflow**, an email-automation app. That version is saved in Git under the tag
@@ -32,8 +32,8 @@ an AI message writer.
   profile, then name and company. Rows with only a company become companies. Outreach columns are kept: "LinkedIn
   connection status" sets the contact's LinkedIn status (request sent / connected), a "Lead status" of Not interested
   marks the contact **do not contact**, and email/follow-up dates go on the contact's timeline. A "Date" or
-  "Date added" column sets the Added date; day-first dates that Excel misread as US dates are put right. Campaigns and the
-  LinkedIn queue skip do-not-contact people and never send a second connection request.
+  "Date added" column sets the Added date; day-first dates that Excel misread as US dates are put right. Campaigns
+  skip do-not-contact people.
 - **Deals pipeline**: a Kanban board you drag deals across, plus a sortable table (open / won / lost / all). Each deal
   has a value, expected close date, owner, company and contact. Moving a deal to Won or Lost closes it (and asks why
   it was lost); moving it back reopens it. Admins edit the stages and their win probability in **Settings**.
@@ -44,17 +44,13 @@ an AI message writer.
   days to close, for this week, month, quarter, year or custom dates; won-by-month and forecast-by-month chart; pipeline by stage;
   team leaderboard.
 
-- **Email campaigns** (`/email`): one email or a sequence of steps (email, or LinkedIn tasks) with a wait in days
+- **Email campaigns** (`/email`): one email or a sequence of steps with a wait in days
   before each. Sent from a rep's own mailbox over SMTP, with merge fields (`{{firstName|there}}`), optional AI
   personalisation per contact, open and click tracking, and an unsubscribe link in every email. Mark a contact as
   replied to stop their sequence (replies are not detected automatically). Add contacts from inside a campaign or by
   ticking them on **Contacts**.
 - **Email setup** (`/email/setup`): connect mailboxes (presets for Gmail, Microsoft 365, Hostinger and Zoho; passwords
-  are stored encrypted), a daily sending limit per mailbox, a Test button, and reusable email and LinkedIn templates.
-- **LinkedIn outreach** (`/linkedin`): a queue of connection notes and messages for each rep. LinkedIn does not allow
-  apps to send messages for you, so the CRM writes them (with AI if you like) and each one is one click: **Copy & open
-  profile**, paste, send, then **Mark sent** (logged on the contact). Fill it from **Contacts** (tick contacts →
-  "Add to LinkedIn queue") or from LinkedIn steps in a campaign.
+  are stored encrypted), a daily sending limit per mailbox, a Test button, and reusable email templates.
 - **AI writer**: "Write with AI" on a contact writes an email, connection note or LinkedIn message from what the CRM
   knows about the person. Needs an Anthropic API key (see below).
 
@@ -101,7 +97,7 @@ server/
   prisma/seed.ts            demo data
   src/lib/access.ts         role and ownership rules
   src/modules/*             auth, team, workspace (settings + stages), companies, contacts, deals, activities,
-                            dashboard, email (senders, templates, campaigns, tracking), linkedin, ai
+                            dashboard, email (senders, templates, campaigns, tracking), ai
   src/services/             mailer, merge fields, tracking links, AI writer, outreach worker
 client/src/
   features/*                one folder per area: RTK Query slice + pages
@@ -116,15 +112,13 @@ URL; invite links point there). For email campaigns also set `ENCRYPTION_KEY` an
 `https://` URL), and `ANTHROPIC_API_KEY` for the AI writer. `npm run build` then `npm start`: the API serves the
 built web app and runs the campaign sender. Run a single instance of the app.
 
-## Lead board, scores and automations
+## Lead scores and automations
 
-- **Lead board** (`/board`): contacts as cards by stage. **Score** (0-100, `services/lead-score.ts`) is worked out on request from
+- **Score** (0-100, `services/lead-score.ts`) is worked out on request from
   contact details and engagement. The dashboard's *Needs attention* lists due follow-ups, hot leads and quiet leads.
 - **Automations** (`/automations`, `services/automations.ts`): rules made of a trigger, conditions and up to five actions. Events are
   saved as pending runs and carried out by the background worker, so `WORKER_ENABLED` must be on. Managers and admins edit rules.
   Changes made by a rule don't trigger other rules, and file imports don't count as new leads.
-- **LinkedIn → Connect and sync**: marks contacts as connected from LinkedIn's own `Connections.csv` export. LinkedIn's messaging API
-  is for approved partners only, so messages are prepared here and sent by a person.
 
 ## Website forms (WordPress Contact Form 7)
 

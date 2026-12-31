@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { LifecycleStage, type Prisma } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../../lib/prisma.js';
 import { notFound } from '../../lib/errors.js';
@@ -9,10 +9,9 @@ import { currentUser } from '../../middleware/auth.js';
 import { leadEvent } from '../../services/automations.js';
 import { CLOSED_STAGES, scoreLeads } from '../../services/lead-score.js';
 
-/** Views of contacts as leads: the board, and who needs attention now. */
+/** Views of contacts as leads: who needs attention now, and marking replies. */
 const router = Router();
 const DAY = 24 * 60 * 60 * 1000;
-const PER_COLUMN = 50;
 const QUIET_DAYS = 7;
 
 const card = {
@@ -23,37 +22,6 @@ const card = {
 } satisfies Prisma.ContactSelect;
 
 const ownerWhere = (ownerId?: string) => (ownerId ? { ownerId: ownerId === 'none' ? null : ownerId } : {});
-
-/** Every stage with its number of leads and the best-scoring ones. */
-router.get('/board', async (req, res) => {
-  const me = currentUser(req);
-  const q = parse(z.object({ ownerId: z.string().max(50).optional(), search: z.string().trim().max(200).optional() }), req.query);
-  const rows = await prisma.contact.findMany({
-    where: {
-      workspaceId: me.workspaceId,
-      ...ownerWhere(q.ownerId),
-      ...(q.search && {
-        OR: [
-          { firstName: { contains: q.search } },
-          { lastName: { contains: q.search } },
-          { email: { contains: q.search } },
-          { company: { name: { contains: q.search } } },
-        ],
-      }),
-    },
-    select: card,
-    orderBy: { createdAt: 'desc' },
-    take: 5000,
-  });
-  const scores = await scoreLeads(me.workspaceId, rows);
-  const leads = rows.map((r) => ({ ...r, score: scores.get(r.id)! })).sort((a, b) => b.score.value - a.score.value);
-  res.json(
-    Object.values(LifecycleStage).map((stage) => {
-      const inStage = leads.filter((l) => l.lifecycle === stage);
-      return { stage, count: inStage.length, leads: inStage.slice(0, PER_COLUMN) };
-    }),
-  );
-});
 
 /** For the dashboard: follow-ups that are due, the hottest leads, and leads that have gone quiet. */
 router.get('/attention', async (req, res) => {

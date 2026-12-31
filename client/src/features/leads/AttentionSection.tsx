@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { usePermissions } from '@/hooks/usePermissions';
 import { useUpdateActivityMutation } from '@/features/activities/activitiesApi';
 import { cn, formatDue, getErrorMessage, lifecycleLabels, personName, startOfToday, timeAgo } from '@/lib/utils';
-import type { BoardLead } from '@/types';
+import type { ScoredLead } from '@/types';
 import { useGetAttentionQuery } from './leadsApi';
 import { ScoreBadge } from './ScoreBadge';
 
@@ -84,7 +84,7 @@ const Heading = ({ title, total }: { title: string; total: number }) => (
 );
 const Empty = ({ children }: { children: string }) => <p className="py-3 text-sm text-slate-500">{children}</p>;
 
-function Leads({ title, total, items, empty, note }: { title: string; total: number; items: BoardLead[]; empty: string; note?: (l: BoardLead) => string }) {
+function Leads({ title, total, items, empty, note }: { title: string; total: number; items: ScoredLead[]; empty: string; note?: (l: ScoredLead) => string }) {
   return (
     <div className="min-w-0">
       <Heading title={title} total={total} />

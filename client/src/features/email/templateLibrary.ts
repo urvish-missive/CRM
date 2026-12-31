@@ -7,7 +7,7 @@ import type { CampaignStep, StepChannel } from '@/types';
 export interface LibraryTemplate {
   key: string;
   name: string;
-  category: 'Cold outreach' | 'Follow-up' | 'Events' | 'Meetings' | 'Re-engage' | 'LinkedIn';
+  category: 'Cold outreach' | 'Follow-up' | 'Events' | 'Meetings' | 'Re-engage';
   channel: StepChannel;
   subject: string | null;
   body: string;
@@ -205,39 +205,6 @@ Has anything changed on your side around [[topic]]?
 
 {{senderName}}`,
   },
-  // ---- LinkedIn
-  {
-    key: 'li-connect-common',
-    name: 'Connection note: shared interest',
-    category: 'LinkedIn',
-    channel: 'LINKEDIN',
-    subject: null,
-    body: `Hi {{firstName|there}}, I work with [[type of company]] on [[topic]] and liked what {{company|your team}} is doing. Would be glad to connect.`,
-  },
-  {
-    key: 'li-connect-event',
-    name: 'Connection note: after an event',
-    category: 'LinkedIn',
-    channel: 'LINKEDIN',
-    subject: null,
-    body: `Hi {{firstName|there}}, good to see you at [[event name]]. Let's stay connected here.`,
-  },
-  {
-    key: 'li-thanks',
-    name: 'Message: thanks for connecting',
-    category: 'LinkedIn',
-    channel: 'LINKEDIN',
-    subject: null,
-    body: `Thanks for connecting, {{firstName|there}}! Curious: how is {{company|your team}} handling [[the problem you solve]] today?`,
-  },
-  {
-    key: 'li-meeting',
-    name: 'Message: ask for a call',
-    category: 'LinkedIn',
-    channel: 'LINKEDIN',
-    subject: null,
-    body: `Hi {{firstName|there}}, we've helped [[similar company]] [[result]]. Would a 15-minute call next week be worth it to see if we could do the same for {{company|you}}?`,
-  },
 ];
 
 const t = (key: string) => templateLibrary.find((x) => x.key === key)!;
@@ -246,14 +213,6 @@ const email = (key: string, delayDays: number): Omit<CampaignStep, 'id'> => ({
   linkedinKind: null,
   delayDays,
   subject: t(key).subject,
-  body: t(key).body,
-  aiPersonalize: false,
-});
-const linkedin = (key: string, kind: 'CONNECT' | 'MESSAGE', delayDays: number): Omit<CampaignStep, 'id'> => ({
-  channel: 'LINKEDIN',
-  linkedinKind: kind,
-  delayDays,
-  subject: null,
   body: t(key).body,
   aiPersonalize: false,
 });
@@ -277,18 +236,6 @@ export const sequenceLibrary: { key: string; name: string; description: string; 
     name: 'Event follow-up, 3 steps',
     description: 'For people you met at an event: thanks, a meeting ask, and a last nudge.',
     steps: [email('event-met', 0), email('meet-request', 3), email('fu-breakup', 5)],
-  },
-  {
-    key: 'multi-5',
-    name: 'Email + LinkedIn, 5 steps',
-    description: 'Connection note, intro email, thank-you message, follow-up, last email.',
-    steps: [
-      linkedin('li-connect-common', 'CONNECT', 0),
-      email('cold-short', 1),
-      linkedin('li-thanks', 'MESSAGE', 3),
-      email('fu-value', 3),
-      email('fu-breakup', 5),
-    ],
   },
   {
     key: 'reengage-2',

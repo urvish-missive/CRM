@@ -293,7 +293,7 @@ export function ContactFormModal({
         </Field>
         <label className="flex items-center gap-2 self-end pb-2 text-sm">
           <input type="checkbox" checked={doNotContact} onChange={(e) => setDoNotContact(e.target.checked)} />
-          Do not contact (keeps them out of campaigns and the LinkedIn queue)
+          Do not contact (keeps them out of campaigns)
         </label>
         <Field label="Stage" htmlFor="c-lifecycle" hint={lifecycleHelp[lifecycle]}>
           <select id="c-lifecycle" className="input" value={lifecycle} onChange={(e) => setLifecycle(e.target.value as LifecycleStage)}>

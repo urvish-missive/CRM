@@ -234,7 +234,7 @@ function PeoplePicker({
                       {c.company && <span className="font-normal text-slate-500"> · {c.company.name}</span>}
                     </span>
                     <span className="block truncate text-xs text-slate-500">
-                      {c.email ?? 'No email (gets LinkedIn steps only)'}
+                      {c.email ?? 'No email (cannot be emailed)'}
                       {c.source && ` · ${c.source}`}
                     </span>
                   </span>

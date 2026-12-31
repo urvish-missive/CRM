@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, BookOpen, CheckCircle2, FileText, Linkedin, Mail, Pencil, Plus, Send, Server, Trash2, XCircle } from 'lucide-react';
+import { ArrowLeft, BookOpen, CheckCircle2, FileText, Mail, Pencil, Plus, Send, Server, Trash2, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge, EmptyState, Field, Modal, OwnerCell, PageHeader, PageLoader, Spinner } from '@/components/ui';
 import { usePermissions } from '@/hooks/usePermissions';
@@ -23,7 +23,7 @@ import { confirmDialog } from '@/components/ui/ConfirmDialog';
 
 type Tab = 'senders' | 'templates';
 
-/** Page 2 of email: the mailboxes emails are sent from, and reusable email and LinkedIn texts. */
+/** Page 2 of email: the mailboxes emails are sent from, and reusable email texts. */
 export default function EmailSetupPage() {
   const [tab, setTab] = useState<Tab>(() => (new URLSearchParams(location.search).get('tab') === 'templates' ? 'templates' : 'senders'));
   return (
@@ -31,7 +31,7 @@ export default function EmailSetupPage() {
       <Link to="/email" className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
         <ArrowLeft className="h-4 w-4" /> Email campaigns
       </Link>
-      <PageHeader title="Email setup" description="Mailboxes your campaigns send from, and saved email and LinkedIn templates." />
+      <PageHeader title="Email setup" description="Mailboxes your campaigns send from, and saved email templates." />
       <div className="mb-4 flex rounded-lg bg-slate-100 p-0.5 sm:inline-flex">
         {(
           [
@@ -336,14 +336,12 @@ function TestSenderModal({ sender, defaultTo, onClose }: { sender: SenderAccount
 
 function Templates() {
   const { canEdit } = usePermissions();
-  const [channel, setChannel] = useState<StepChannel | ''>('');
-  const { data: templates = [], isLoading } = useGetTemplatesQuery(channel ? { channel } : undefined);
+  const { data: templates = [], isLoading } = useGetTemplatesQuery({ channel: 'EMAIL' });
   const [editing, setEditing] = useState<MessageTemplate | null | 'new'>(null);
   const [seed, setSeed] = useState<LibraryTemplate | null>(null);
   const [view, setView] = useState<'mine' | 'library'>('mine');
   const [remove] = useDeleteTemplateMutation();
-  const library = templateLibrary.filter((t) => !channel || t.channel === channel);
-  const categories = [...new Set(library.map((t) => t.category))];
+  const categories = [...new Set(templateLibrary.map((t) => t.category))];
   const views = [
     ['mine', 'Your templates', FileText],
     ['library', 'Ready-made (' + templateLibrary.length + ')', BookOpen],
@@ -367,11 +365,6 @@ function Templates() {
               </button>
             ))}
           </div>
-          <select className="input w-auto" value={channel} onChange={(e) => setChannel(e.target.value as StepChannel | '')} aria-label="Channel">
-            <option value="">Email and LinkedIn</option>
-            <option value="EMAIL">Email</option>
-            <option value="LINKEDIN">LinkedIn</option>
-          </select>
         </div>
         <button className="btn-primary" onClick={() => setEditing('new')}>
           <Plus className="h-4 w-4" /> New template
@@ -387,13 +380,12 @@ function Templates() {
             <section key={cat}>
               <h3 className="mb-2 text-sm font-semibold text-slate-900">{cat}</h3>
               <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                {library
+                {templateLibrary
                   .filter((t) => t.category === cat)
                   .map((t) => (
                     <div key={t.key} className="card flex flex-col p-5">
                       <div className="flex items-start justify-between gap-2">
                         <h4 className="font-semibold text-slate-900">{t.name}</h4>
-                        <Badge tone={t.channel === 'EMAIL' ? 'teal' : 'blue'}>{t.channel === 'EMAIL' ? 'Email' : 'LinkedIn'}</Badge>
                       </div>
                       {t.subject && <p className="mt-1 text-sm font-medium text-slate-700">{t.subject}</p>}
                       <p className="mt-2 line-clamp-5 flex-1 whitespace-pre-line text-sm text-slate-600">{t.body}</p>
@@ -427,10 +419,6 @@ function Templates() {
             <div key={t.id} className="card flex flex-col p-5">
               <div className="flex items-start justify-between gap-2">
                 <h3 className="font-semibold text-slate-900">{t.name}</h3>
-                <Badge tone={t.channel === 'EMAIL' ? 'teal' : 'blue'}>
-                  {t.channel === 'EMAIL' ? <Mail className="h-3 w-3" /> : <Linkedin className="h-3 w-3" />}
-                  {t.channel === 'EMAIL' ? 'Email' : 'LinkedIn'}
-                </Badge>
               </div>
               {t.subject && <p className="mt-1 text-sm font-medium text-slate-700">{t.subject}</p>}
               <p className="mt-2 line-clamp-4 flex-1 whitespace-pre-line text-sm text-slate-600">{t.body}</p>
@@ -482,7 +470,7 @@ function TemplateFormModal({
   onSaved?: () => void;
 }) {
   const [name, setName] = useState(template?.name ?? seed?.name ?? '');
-  const [channel, setChannel] = useState<StepChannel>(template?.channel ?? seed?.channel ?? 'EMAIL');
+  const [channel] = useState<StepChannel>(template?.channel ?? seed?.channel ?? 'EMAIL');
   const [subject, setSubject] = useState(template?.subject ?? seed?.subject ?? '');
   const [body, setBody] = useState(template?.body ?? seed?.body ?? '');
   const todo = placeholdersIn(channel === 'EMAIL' ? subject : null, body);
@@ -521,12 +509,6 @@ function TemplateFormModal({
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Name" htmlFor="tp-name">
             <input id="tp-name" className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} />
-          </Field>
-          <Field label="For" htmlFor="tp-channel">
-            <select id="tp-channel" className="input" value={channel} onChange={(e) => setChannel(e.target.value as StepChannel)}>
-              <option value="EMAIL">Email</option>
-              <option value="LINKEDIN">LinkedIn</option>
-            </select>
           </Field>
         </div>
         {channel === 'EMAIL' && (

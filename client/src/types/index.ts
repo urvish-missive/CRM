@@ -179,16 +179,10 @@ export interface LeadScore {
   lastTouchAt: string | null;
 }
 
-export type BoardLead = Pick<
+export type ScoredLead = Pick<
   Contact,
   'id' | 'firstName' | 'lastName' | 'email' | 'phone' | 'jobTitle' | 'company' | 'lifecycle' | 'ownerId' | 'linkedinUrl' | 'linkedinStatus' | 'doNotContact' | 'source' | 'createdAt'
 > & { score: LeadScore };
-
-export interface BoardColumn {
-  stage: LifecycleStage;
-  count: number;
-  leads: BoardLead[];
-}
 
 export interface AttentionData {
   quietDays: number;
@@ -204,8 +198,8 @@ export interface AttentionData {
       assignee: Option | null;
     }[];
   };
-  hot: { total: number; items: BoardLead[] };
-  quiet: { total: number; items: BoardLead[] };
+  hot: { total: number; items: ScoredLead[] };
+  quiet: { total: number; items: ScoredLead[] };
 }
 
 export type AutomationTrigger =
@@ -560,42 +554,6 @@ export interface CampaignInput {
 export interface ContactSelection {
   contactIds?: string[];
   filter?: { search?: string; lifecycle?: LifecycleStage; ownerId?: string; companyId?: string; linkedinStatus?: LinkedInStatus };
-}
-
-export interface LinkedInItem {
-  id: string;
-  kind: LinkedInKind;
-  status: OutreachStatus;
-  message: string;
-  aiPrompt: string | null;
-  error: string | null;
-  sentAt: string | null;
-  createdAt: string;
-  assigneeId: string | null;
-  assignee: UserSummary | null;
-  campaign: Option | null;
-  contact: Pick<Contact, 'id' | 'firstName' | 'lastName' | 'jobTitle' | 'linkedinUrl' | 'ownerId' | 'linkedinStatus' | 'doNotContact'> & {
-    company: Option | null;
-  };
-}
-
-export interface LinkedInBulkInput extends ContactSelection {
-  kind: LinkedInKind;
-  message: string;
-  useAi: boolean;
-  aiInstructions?: string | null;
-  assigneeId?: string | null;
-}
-
-export interface LinkedInBulkResult {
-  matched: number;
-  queued: number;
-  noLinkedIn: number;
-  doNotContact: number;
-  alreadyConnected: number;
-  notYours: number;
-  alreadyQueued: number;
-  tooLong: number;
 }
 
 export interface AiWriteInput {
