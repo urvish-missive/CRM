@@ -3,9 +3,8 @@ import { Link } from 'react-router-dom';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { AlertTriangle, Linkedin, Mail, MessageSquareReply, Plus, Send, Table2, Upload, Users } from 'lucide-react';
 import { Avatar, PageHeader, PageLoader, StatCard, lifecycleSelectClass } from '@/components/ui';
-import { OwnerFilter } from '@/components/pickers';
 import { usePermissions } from '@/hooks/usePermissions';
-import { cn, formatNumber, formatPercent, getErrorMessage, lifecycleHelp, lifecycleLabels, stageGroups } from '@/lib/utils';
+import { cn, formatNumber, formatPercent, getErrorMessage, lifecycleHelp, lifecycleLabels, stageGroups, toDateInputValue } from '@/lib/utils';
 import type { LifecycleStage, Period } from '@/types';
 import { AttentionSection } from '@/features/leads/AttentionSection';
 import { useGetDashboardQuery } from './dashboardApi';
@@ -17,25 +16,49 @@ const BAR = '#257de0';
 const GRID = '#e2e8f0';
 const AXIS = '#64748b';
 
-const periodLabels: Record<Period, string> = { month: 'This month', quarter: 'This quarter', year: 'This year' };
+const periodLabels: Record<Period, string> = { week: 'Week', month: 'Month', quarter: 'Quarter', year: 'Year', custom: 'Custom' };
+
+/** First and last day of a custom period (yyyy-mm-dd, both included). */
+interface DateRange {
+  from: string;
+  to: string;
+}
+const EARLIEST = '2000-01-01';
+/** False while a date is still being typed (year 0002...) or the dates are the wrong way round. */
+const isValidRange = ({ from, to }: DateRange) => from >= EARLIEST && to <= '9999-12-31' && from <= to;
+const rangeLabel = ({ from, to }: DateRange) =>
+  new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).formatRange(new Date(`${from}T00:00`), new Date(`${to}T00:00`));
+const thisMonthSoFar = (): DateRange => {
+  const now = new Date();
+  return { from: toDateInputValue(new Date(now.getFullYear(), now.getMonth(), 1).toISOString()), to: toDateInputValue(now.toISOString()) };
+};
+
 const weekLabel = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 const ratio = (part: number, whole: number) => (whole ? part / whole : null);
 
 export default function DashboardPage() {
   const { user } = usePermissions();
   const [period, setPeriod] = useState<Period>('month');
-  const [ownerId, setOwnerId] = useState('');
+  // What the date boxes show, and the last complete range, which is the one on screen.
+  const [dates, setDates] = useState(thisMonthSoFar);
+  const [range, setRange] = useState(dates);
   const [asTable, setAsTable] = useState(false);
   const { data, isLoading, isFetching, error } = useGetDashboardQuery(
-    { period, ownerId: ownerId || undefined },
+    period === 'custom' ? { period, ...range } : { period },
     { pollingInterval: 60_000 },
   );
+
+  const changeDates = (change: Partial<DateRange>) => {
+    const next = { ...dates, ...change };
+    setDates(next);
+    if (isValidRange(next)) setRange(next);
+  };
 
   if (isLoading) return <PageLoader />;
   if (error || !data) return <p className="card p-6 text-sm text-red-600">{getErrorMessage(error)}</p>;
 
   const { clients, email, linkedin } = data;
-  const when = periodLabels[period].toLowerCase();
+  const when = period === 'custom' ? rangeLabel(range) : `this ${period}`;
   const weeks = data.weeks.map((w) => ({ ...w, label: weekLabel(w.week) }));
   const stageCount = (stage: LifecycleStage) => clients.byLifecycle.find((r) => r.stage === stage)?.count ?? 0;
   const groups = stageGroups.map((g) => {
@@ -69,13 +92,21 @@ export default function DashboardPage() {
             <button
               key={p}
               onClick={() => setPeriod(p)}
+              aria-pressed={period === p}
               className={cn('rounded-md px-3 py-1.5', period === p ? 'bg-white font-medium shadow-sm' : 'text-slate-500')}
             >
               {periodLabels[p]}
             </button>
           ))}
         </div>
-        <OwnerFilter value={ownerId} onChange={setOwnerId} label="Whole team" />
+        {period === 'custom' && (
+          <div className="flex flex-wrap items-center gap-2 text-sm text-slate-500">
+            <input type="date" className="input w-auto" aria-label="From" min={EARLIEST} max={dates.to || undefined} value={dates.from} onChange={(e) => changeDates({ from: e.target.value })} />
+            to
+            <input type="date" className="input w-auto" aria-label="To" min={dates.from || EARLIEST} value={dates.to} onChange={(e) => changeDates({ to: e.target.value })} />
+            {dates.from >= EARLIEST && dates.to >= EARLIEST && dates.from > dates.to && <span className="text-xs text-red-600">The start date is after the end date</span>}
+          </div>
+        )}
         {isFetching && <span className="text-xs text-slate-400">Updating…</span>}
       </div>
 
@@ -131,7 +162,7 @@ export default function DashboardPage() {
         </div>
       )}
 
-      <AttentionSection ownerId={ownerId || undefined} />
+      <AttentionSection />
 
       <section className="card mt-6 p-5">
         <h2 className="text-sm font-semibold text-slate-900">Clients by stage</h2>
