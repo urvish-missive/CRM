@@ -3,12 +3,10 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { Linkedin, Pencil, Plus, Search, Trash2, Upload, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge, EmptyState, PageHeader, PageLoader, Pagination, Spinner, lifecycleSelectClass } from '@/components/ui';
-import { OwnerFilter } from '@/components/pickers';
 import { useDebounce } from '@/hooks/useDebounce';
 import { usePermissions } from '@/hooks/usePermissions';
 import { cn, formatDate, getErrorMessage, lifecycleHelp, lifecycleLabels, personName } from '@/lib/utils';
-import type { BulkContactAction, Contact, LifecycleStage, LinkedInStatus } from '@/types';
-import { linkedinStatusLabels } from '@/features/email/outreach';
+import type { BulkContactAction, Contact, LifecycleStage } from '@/types';
 import { useGetTeamQuery } from '@/features/team/teamApi';
 import { useBulkContactsMutation, useDeleteContactMutation, useGetContactsQuery, useUpdateContactMutation } from './contactsApi';
 import { AddToCampaignModal } from '@/features/email/AddToCampaignModal';
@@ -21,8 +19,6 @@ export default function ContactsPage() {
   const { canEdit, editAll } = usePermissions();
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
-  const [ownerId, setOwnerId] = useState('');
-  const [linkedin, setLinkedin] = useState<LinkedInStatus | 'nolink' | ''>('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [outreach, setOutreach] = useState<'email' | 'linkedin' | null>(null);
   const [formOpen, setFormOpen] = useState(false);
@@ -50,15 +46,13 @@ export default function ContactsPage() {
     pageSize: 25,
     search: debouncedSearch,
     lifecycle,
-    ownerId,
-    linkedin,
   });
   const [bulk, { isLoading: bulkBusy }] = useBulkContactsMutation();
 
   useEffect(() => {
     setPage(1);
     setSelected(new Set());
-  }, [debouncedSearch, lifecycle, ownerId, linkedin]);
+  }, [debouncedSearch, lifecycle]);
 
   const rows = useMemo(() => data?.data ?? [], [data]);
   const selectable = rows.filter((r) => canEdit(r.ownerId));
@@ -168,16 +162,6 @@ export default function ContactsPage() {
               </option>
             ))}
           </select>
-          <OwnerFilter value={ownerId} onChange={setOwnerId} />
-          <select className="input w-auto" value={linkedin} onChange={(e) => setLinkedin(e.target.value as LinkedInStatus | 'nolink' | '')} aria-label="LinkedIn">
-            <option value="">Any LinkedIn status</option>
-            {Object.entries(linkedinStatusLabels).map(([k, v]) => (
-              <option key={k} value={k}>
-                LinkedIn: {v}
-              </option>
-            ))}
-            <option value="nolink">No LinkedIn profile</option>
-          </select>
           {ids.length > 0 && (
             <select className="input w-auto" value="" disabled={bulkBusy} onChange={(e) => void onBulk(e.target.value)} aria-label="Bulk actions">
               <option value="">{ids.length} selected…</option>
@@ -216,7 +200,7 @@ export default function ContactsPage() {
         ) : !rows.length ? (
           <EmptyState
             icon={Users}
-            title={debouncedSearch || lifecycle || ownerId || linkedin ? 'No matching contacts' : 'No contacts yet'}
+            title={debouncedSearch || lifecycle ? 'No matching contacts' : 'No contacts yet'}
             description="Add contacts one by one, or import a CSV from your spreadsheet or old CRM."
             action={
               <button className="btn-primary" onClick={() => setFormOpen(true)}>
