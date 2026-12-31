@@ -4,6 +4,7 @@ import { LifecycleStage, LinkedInStatus } from '@prisma/client';
 import { z } from 'zod';
 import { canEditOwned } from '../../lib/access.js';
 import { dateStyleOf, parseAddedDate } from '../../lib/added-date.js';
+import { guessCountry } from '../../lib/country.js';
 import type { AuthUser } from '../../middleware/auth.js';
 import { badRequest } from '../../lib/errors.js';
 import { normalizeLinkedInUrl } from '../../lib/linkedin.js';
@@ -19,7 +20,7 @@ import { prisma } from '../../lib/prisma.js';
 type Field =
   | 'firstName' | 'lastName' | 'fullName' | 'email' | 'phone' | 'company' | 'jobTitle' | 'source' | 'lifecycle'
   | 'notes' | 'linkedinUrl' | 'website' | 'industry' | 'companySize' | 'city' | 'state' | 'country' | 'seniority'
-  | 'interests' | 'linkedinStatus' | 'leadStatus' | 'emailSent' | 'dateAdded' | 'followUp';
+  | 'interests' | 'linkedinStatus' | 'leadStatus' | 'emailSent' | 'dateAdded' | 'followUp' | 'whatsapp';
 
 const ALIASES: Record<string, Field> = {
   email: 'email', emailaddress: 'email', mail: 'email', workemail: 'email', businessemail: 'email',
@@ -43,6 +44,7 @@ const ALIASES: Record<string, Field> = {
   linkedinconnectionstatus: 'linkedinStatus', linkedinstatus: 'linkedinStatus', connectionstatus: 'linkedinStatus',
   leadstatus: 'leadStatus', prospectstatus: 'leadStatus', outcome: 'leadStatus', response: 'leadStatus',
   emailsent: 'emailSent', emailsentdate: 'emailSent',
+  whatsapp: 'whatsapp', whatsappmessage: 'whatsapp', whatsappstatus: 'whatsapp',
   date: 'dateAdded', dateadded: 'dateAdded', addedon: 'dateAdded',
 };
 
@@ -242,28 +244,36 @@ export async function importContacts(
       const where = table.sheet ? `${table.sheet}, row ${line}` : `Row ${line}`;
       const r: Partial<Record<Field, string>> = {};
       const history: string[] = [];
+      const loose: string[] = [];
       let section = '';
       let rowLinkedIn: string | null = null;
 
-      fields.forEach((field, i) => {
+      // Cells can go on past the last heading
+      for (let i = 0; i < Math.max(fields.length, cells.length); i++) {
+        const field = fields[i];
         const cell = cells[i];
         const header = table.header[i] || `Column ${i + 1}`;
         // Links hidden behind cell text (a "LinkedIn" label, a hyperlinked name) still count.
         if (cell?.link && !rowLinkedIn) rowLinkedIn = normalizeLinkedInUrl(cell.link);
-        if (!field || !cell) return;
+        if (!table.header[i] && cell) {
+          // A sentence typed under a column without a heading is a note
+          const text = clean(cell.text);
+          if (text.length >= 15 && /\p{L} \p{L}/u.test(text)) loose.push(text);
+        }
+        if (!field || !cell) continue;
         const useLink = field === 'linkedinUrl' || field === 'email' || field === 'website';
         const value = clean(useLink && cell.link ? cell.link : cell.text);
         if (field === 'emailSent') section = 'Email';
         if (field === 'linkedinStatus') section = 'LinkedIn';
-        if (!value) return;
-        if (field === 'emailSent' || field === 'followUp' || field === 'linkedinStatus' || field === 'leadStatus' || field === 'dateAdded') {
+        if (!value) continue;
+        if (field === 'emailSent' || field === 'followUp' || field === 'linkedinStatus' || field === 'leadStatus' || field === 'whatsapp' || field === 'dateAdded') {
           const label = field === 'followUp' && section ? `${section} ${header.toLowerCase()}` : header;
           history.push(`${label}: ${readableDate(value)}`);
         }
-        if (field === 'followUp') return;
+        if (field === 'followUp') continue;
         // Several columns can mean the same thing (mobile and landline phone): the first filled one wins.
         if (!r[field]) r[field] = value;
-      });
+      }
 
       let firstName = r.firstName;
       let lastName = r.lastName;
@@ -289,7 +299,7 @@ export async function importContacts(
         industry: r.industry,
         size: r.companySize,
         city: [r.city, r.state].filter(Boolean).join(', ') || undefined,
-        country: r.country,
+        country: r.country ?? guessCountry([r.city, r.state].filter(Boolean).join(', '), table.sheet),
       };
 
       const hasPerson = Boolean(firstName || mail || linkedinUrl);
@@ -330,7 +340,7 @@ export async function importContacts(
       const stageGiven = parseStage(r.lifecycle) ?? parseStage(leadStatus);
       const lifecycle = stageGiven ?? (interested ? 'INTERESTED' : undefined);
       const noteText =
-        [r.notes, r.seniority && `Seniority: ${r.seniority}`, r.interests && `Interests: ${r.interests}`].filter(Boolean).join('\n') ||
+        [r.notes, ...loose, r.seniority && `Seniority: ${r.seniority}`, r.interests && `Interests: ${r.interests}`].filter(Boolean).join('\n') ||
         undefined;
 
       const addedAt = r.dateAdded ? parseAddedDate(readableDate(r.dateAdded), dateStyle) : null;
@@ -405,8 +415,12 @@ export async function importContacts(
       if (history.length) {
         const body = history.join('\n');
         const subject = `Outreach history from ${table.sheet ?? 'import'}`.slice(0, 200);
-        const dup = await prisma.activity.findFirst({ where: { contactId, type: 'NOTE', subject, body }, select: { id: true } });
-        if (!dup) {
+        const earlier = await prisma.activity.findMany({ where: { contactId, type: 'NOTE', subject }, select: { id: true, body: true } });
+        // The same entry, or an older one that this row only adds lines to
+        const same = earlier.find((a) => a.body === body) ?? earlier.find((a) => a.body?.split('\n').every((l) => history.includes(l)));
+        if (same) {
+          if (same.body !== body) await prisma.activity.update({ where: { id: same.id }, data: { body } });
+        } else {
           await prisma.activity.create({
             data: { workspaceId: me.workspaceId, authorId: me.id, type: 'NOTE', subject, body, contactId, completedAt: new Date() },
           });

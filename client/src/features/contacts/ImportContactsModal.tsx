@@ -124,7 +124,8 @@ export function ImportContactsModal({ open, onClose }: { open: boolean; onClose:
             </p>
             <p>
               <span className="font-medium">Companies:</span> Company name, Website, Industry or Category, Company size,
-              City, State, Country. A row with only a company is saved as a company.
+              City, State, Country. Without a Country column, the country comes from the city or the sheet name, such as
+              "India Leads". A row with only a company is saved as a company.
             </p>
             <p>
               <span className="font-medium">Outreach history:</span> "LinkedIn connection status" (sent, accepted) sets
