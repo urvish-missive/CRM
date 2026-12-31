@@ -35,6 +35,7 @@ export interface ContactQuery extends PageParams {
   lifecycle?: LifecycleStage | '';
   ownerId?: string;
   companyId?: string;
+  source?: string;
   linkedin?: LinkedInStatus | 'nolink' | '';
 }
 
@@ -49,6 +50,10 @@ export const contactsApi = api.injectEndpoints({
     }),
     getContactOptions: build.query<ContactOption[], { search?: string; companyId?: string }>({
       query: (params) => ({ url: '/contacts/options', params: cleanParams(params) }),
+      providesTags: [{ type: 'Contact', id: 'LIST' }],
+    }),
+    getContactSources: build.query<string[], void>({
+      query: () => '/contacts/sources',
       providesTags: [{ type: 'Contact', id: 'LIST' }],
     }),
     getContact: build.query<Contact, string>({
@@ -89,6 +94,7 @@ export const contactsApi = api.injectEndpoints({
 export const {
   useGetContactsQuery,
   useGetContactOptionsQuery,
+  useGetContactSourcesQuery,
   useGetContactQuery,
   useCreateContactMutation,
   useUpdateContactMutation,
