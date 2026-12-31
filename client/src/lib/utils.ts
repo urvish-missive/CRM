@@ -103,6 +103,31 @@ export function toLocalInputValue(date: Date) {
 /** Value for <input type="date">. */
 export const toDateInputValue = (iso: string | null | undefined) => (iso ? toLocalInputValue(new Date(iso)).slice(0, 10) : '');
 
+/** Country code for mobile numbers saved without one (91 = India). */
+const DEFAULT_COUNTRY_CODE = '91';
+const LOCAL_MOBILE = /^[6-9]\d{9}$/;
+
+/**
+ * The number as WhatsApp wants it: country code first, digits only. A mobile number without a country code is taken as
+ * DEFAULT_COUNTRY_CODE; null for any other number whose country is unknown or that is too short.
+ */
+export function whatsappNumber(phone: string | null | undefined): string | null {
+  // Only the first of several numbers, without an extension or the "(0)" in +44 (0)20...
+  const first = (phone ?? '').replace(/\(0\)/g, '').split(/[,;/|]|ext|x/i)[0]!;
+  let digits = first.replace(/\D/g, '');
+  if (/^\D*00/.test(first)) digits = digits.slice(2);
+  else if (!first.includes('+')) {
+    const local = digits.replace(/^0/, '');
+    if (LOCAL_MOBILE.test(local)) digits = DEFAULT_COUNTRY_CODE + local;
+    else if (digits.startsWith('0') || digits.length < 11) return null;
+  }
+  return /^[1-9]\d{7,14}$/.test(digits) ? digits : null;
+}
+
+/** Opens the chat straight away: the app on a phone, WhatsApp Web on a computer. */
+export const whatsappUrl = (number: string) =>
+  /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ? `https://wa.me/${number}` : `https://web.whatsapp.com/send?phone=${number}`;
+
 export const roleLabels: Record<Role, string> = { ADMIN: 'Admin', MANAGER: 'Manager', REP: 'Sales rep' };
 
 /** Contact stages (lead status), in the order they are listed everywhere. */
