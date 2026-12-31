@@ -12,6 +12,7 @@ import { useBulkContactsMutation, useDeleteContactMutation, useGetContactSources
 import { AddToCampaignModal } from '@/features/email/AddToCampaignModal';
 import { QueueLinkedInModal } from '@/features/linkedin/QueueLinkedInModal';
 import { ContactFormModal } from './ContactFormModal';
+import { WhatsAppLink } from './WhatsAppLink';
 import { ImportContactsModal } from './ImportContactsModal';
 import { confirmDialog } from '@/components/ui/ConfirmDialog';
 
@@ -303,7 +304,19 @@ export default function ContactsPage() {
                         {saving === c.id && <Spinner />}
                       </div>
                     </td>
-                    <td>{c.phone ?? <span className="text-slate-400">—</span>}</td>
+                    <td className="whitespace-nowrap">
+                      {c.phone ? (
+                        <div className="flex items-center gap-1.5">
+                          {/* Before the number, so the fixed Actions column never covers it */}
+                          <span className="w-5 shrink-0">
+                            <WhatsAppLink phone={c.phone} name={personName(c)} />
+                          </span>
+                          {c.phone}
+                        </div>
+                      ) : (
+                        <span className="text-slate-400">—</span>
+                      )}
+                    </td>
                     <td className="whitespace-nowrap">{formatDate(c.createdAt, false)}</td>
                     <td className="sticky right-0 bg-white shadow-[inset_1px_0_0_#f1f5f9,8px_0_0_#fff]">
                       {canEdit(c.ownerId) && (
