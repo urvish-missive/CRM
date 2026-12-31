@@ -60,10 +60,12 @@ const listQuery = paginationQuery.extend({
   ownerId: z.string().optional(),
   companyId: z.string().optional(),
   source: z.string().max(100).optional(),
+  /** Country of the contact's company. */
+  country: z.string().max(100).optional(),
   /** NONE / REQUESTED / CONNECTED, or "nolink" for contacts without a LinkedIn profile. */
   linkedin: z.enum(['NONE', 'REQUESTED', 'CONNECTED', 'nolink']).optional(),
   doNotContact: z.enum(['true', 'false']).optional(),
-  sort: z.enum(['name', 'company', 'stage', 'phone', 'added']).default('added'),
+  sort: z.enum(['name', 'company', 'stage', 'phone', 'country', 'added']).default('added'),
   /** Left out: newest first for Added, A to Z for the rest. */
   dir: z.enum(['asc', 'desc']).optional(),
 });
@@ -82,14 +84,23 @@ function contactOrder(sort: z.infer<typeof listQuery>['sort'], dir: Prisma.SortO
       return [{ lifecycle: dir }, newest, last];
     case 'phone':
       return [{ phone: dir }, newest, last];
+    case 'country':
+      return [{ company: { country: dir } }, newest, last];
     case 'added':
       return [{ createdAt: dir }, last];
   }
 }
 
+/** Columns that can be empty: contacts with a value, and those without. */
+const optionalColumns: Partial<Record<z.infer<typeof listQuery>['sort'], { filled: Prisma.ContactWhereInput; blank: Prisma.ContactWhereInput }>> = {
+  company: { filled: { companyId: { not: null } }, blank: { companyId: null } },
+  phone: { filled: { phone: { not: null } }, blank: { phone: null } },
+  country: { filled: { company: { country: { not: null } } }, blank: { OR: [{ companyId: null }, { company: { country: null } }] } },
+};
+
 const contactInclude = {
   owner: userSummary,
-  company: { select: { id: true, name: true } },
+  company: { select: { id: true, name: true, country: true } },
   _count: { select: { deals: true } },
 } satisfies Prisma.ContactInclude;
 
@@ -105,6 +116,7 @@ router.get('/', async (req, res) => {
     ...(q.ownerId && { ownerId: q.ownerId === 'none' ? null : q.ownerId }),
     ...(q.companyId && { companyId: q.companyId }),
     ...(q.source && { source: q.source }),
+    ...(q.country && { company: { country: q.country } }),
     ...(q.linkedin === 'nolink' ? { linkedinUrl: null } : q.linkedin ? { linkedinStatus: q.linkedin, linkedinUrl: { not: null } } : {}),
     ...(q.doNotContact && { doNotContact: q.doNotContact === 'true' }),
     ...(q.search && {
@@ -124,12 +136,12 @@ router.get('/', async (req, res) => {
     take > 0 ? prisma.contact.findMany({ where: { AND: [where, part] }, include: contactInclude, orderBy, skip, take }) : [];
   const total = await prisma.contact.count({ where });
   let rows: ContactRow[];
-  if (q.sort === 'company' || q.sort === 'phone') {
-    // Contacts without a company or phone come last in both directions; MySQL would put them first for A to Z.
-    const field = q.sort === 'company' ? 'companyId' : 'phone';
-    const filled = await prisma.contact.count({ where: { AND: [where, { [field]: { not: null } }] } });
-    const first = await find({ [field]: { not: null } }, skip, Math.min(take, Math.max(0, filled - skip)));
-    rows = [...first, ...(await find({ [field]: null }, Math.max(0, skip - filled), take - first.length))];
+  const column = optionalColumns[q.sort];
+  if (column) {
+    // Contacts without a company, phone or country come last in both directions; MySQL would put them first for A to Z.
+    const filled = await prisma.contact.count({ where: { AND: [where, column.filled] } });
+    const first = await find(column.filled, skip, Math.min(take, Math.max(0, filled - skip)));
+    rows = [...first, ...(await find(column.blank, Math.max(0, skip - filled), take - first.length))];
   } else {
     rows = await find({}, skip, take);
   }
@@ -168,6 +180,17 @@ router.get('/sources', async (req, res) => {
     orderBy: { source: 'asc' },
   });
   res.json(rows.map((r) => r.source).filter(Boolean));
+});
+
+/** Every country that has contacts, for the filter on the contacts page. */
+router.get('/countries', async (req, res) => {
+  const me = currentUser(req);
+  const rows = await prisma.company.groupBy({
+    by: ['country'],
+    where: { workspaceId: me.workspaceId, country: { not: null }, contacts: { some: {} } },
+    orderBy: { country: 'asc' },
+  });
+  res.json(rows.map((r) => r.country).filter(Boolean));
 });
 
 async function getContact(workspaceId: string, id: string) {

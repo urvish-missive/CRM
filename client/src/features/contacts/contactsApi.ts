@@ -32,13 +32,14 @@ export interface LinkedInLookup {
   company?: { id: string | null; name: string } | null;
 }
 
-export type ContactSort = 'name' | 'company' | 'stage' | 'phone' | 'added';
+export type ContactSort = 'name' | 'company' | 'stage' | 'phone' | 'country' | 'added';
 
 export interface ContactQuery extends PageParams {
   lifecycle?: LifecycleStage | '';
   ownerId?: string;
   companyId?: string;
   source?: string;
+  country?: string;
   linkedin?: LinkedInStatus | 'nolink' | '';
   sort?: ContactSort;
   dir?: SortDir;
@@ -60,6 +61,10 @@ export const contactsApi = api.injectEndpoints({
     getContactSources: build.query<string[], void>({
       query: () => '/contacts/sources',
       providesTags: [{ type: 'Contact', id: 'LIST' }],
+    }),
+    getContactCountries: build.query<string[], void>({
+      query: () => '/contacts/countries',
+      providesTags: [{ type: 'Contact', id: 'LIST' }, 'Company'],
     }),
     getContact: build.query<Contact, string>({
       query: (id) => `/contacts/${id}`,
@@ -100,6 +105,7 @@ export const {
   useGetContactsQuery,
   useGetContactOptionsQuery,
   useGetContactSourcesQuery,
+  useGetContactCountriesQuery,
   useGetContactQuery,
   useCreateContactMutation,
   useUpdateContactMutation,
