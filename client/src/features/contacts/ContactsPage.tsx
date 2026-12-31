@@ -8,8 +8,7 @@ import { useDebounce } from '@/hooks/useDebounce';
 import { usePermissions } from '@/hooks/usePermissions';
 import { cn, formatDate, getErrorMessage, lifecycleHelp, lifecycleLabels, personName } from '@/lib/utils';
 import type { BulkContactAction, Contact, LifecycleStage, LinkedInStatus } from '@/types';
-import { LinkedInStatusBadge, linkedinStatusLabels } from '@/features/email/outreach';
-import { ScoreBadge } from '@/features/leads/ScoreBadge';
+import { linkedinStatusLabels } from '@/features/email/outreach';
 import { useGetTeamQuery } from '@/features/team/teamApi';
 import { useBulkContactsMutation, useDeleteContactMutation, useGetContactsQuery, useUpdateContactMutation } from './contactsApi';
 import { AddToCampaignModal } from '@/features/email/AddToCampaignModal';
@@ -241,8 +240,6 @@ export default function ContactsPage() {
                   <th>Name</th>
                   <th>Company</th>
                   <th>Stage</th>
-                  <th>Score</th>
-                  <th>LinkedIn</th>
                   <th>Phone</th>
                   <th>Added</th>
                   <th className="sticky right-0 z-20 w-24 bg-slate-50 text-right shadow-[inset_1px_0_0_#e2e8f0,inset_0_-1px_0_#e2e8f0,8px_0_0_#f8fafc]">Actions</th>
@@ -277,6 +274,7 @@ export default function ContactsPage() {
                             <Linkedin className="h-3.5 w-3.5" />
                           </a>
                         )}
+                        {c.doNotContact && <Badge tone="red">Do not contact</Badge>}
                       </div>
                       <p className="text-xs text-slate-500">{c.email ?? c.jobTitle ?? ''}</p>
                     </td>
@@ -306,13 +304,6 @@ export default function ContactsPage() {
                           ))}
                         </select>
                         {saving === c.id && <Spinner />}
-                      </div>
-                    </td>
-                    <td>{c.score && <ScoreBadge score={c.score} />}</td>
-                    <td>
-                      <div className="flex flex-wrap items-center gap-1">
-                        <LinkedInStatusBadge status={c.linkedinStatus} />
-                        {c.doNotContact && <Badge tone="red">Do not contact</Badge>}
                       </div>
                     </td>
                     <td>{c.phone ?? <span className="text-slate-400">—</span>}</td>
