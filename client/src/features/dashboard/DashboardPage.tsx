@@ -5,8 +5,9 @@ import { AlertTriangle, Linkedin, Mail, MessageSquareReply, Plus, Send, Table2, 
 import { Avatar, PageHeader, PageLoader, StatCard, lifecycleSelectClass } from '@/components/ui';
 import { OwnerFilter } from '@/components/pickers';
 import { usePermissions } from '@/hooks/usePermissions';
-import { cn, formatNumber, formatPercent, getErrorMessage, lifecycleHelp, lifecycleLabels } from '@/lib/utils';
+import { cn, formatNumber, formatPercent, getErrorMessage, lifecycleHelp, lifecycleLabels, stageGroups } from '@/lib/utils';
 import type { LifecycleStage, Period } from '@/types';
+import { AttentionSection } from '@/features/leads/AttentionSection';
 import { useGetDashboardQuery } from './dashboardApi';
 
 // Categorical slots 1 and 2 of the validated default palette (see the dataviz palette reference).
@@ -17,14 +18,6 @@ const GRID = '#e2e8f0';
 const AXIS = '#64748b';
 
 const periodLabels: Record<Period, string> = { month: 'This month', quarter: 'This quarter', year: 'This year' };
-/** The 15 stages, grouped by where the lead is in the sale. */
-const stageGroups: { title: string; stages: LifecycleStage[] }[] = [
-  { title: 'New', stages: ['NEW_LEAD', 'NOT_CONTACTED'] },
-  { title: 'In outreach', stages: ['CONTACTED', 'FOLLOW_UP_PENDING', 'RESPONDED', 'NO_RESPONSE'] },
-  { title: 'In discussion', stages: ['INTERESTED', 'MEETING_SCHEDULED', 'PROPOSAL_SENT', 'NEGOTIATION', 'ON_HOLD'] },
-  { title: 'Closed', stages: ['CONVERTED_WON', 'NOT_INTERESTED', 'LOST_NOT_CONVERTED', 'DISQUALIFIED'] },
-];
-
 const weekLabel = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 const ratio = (part: number, whole: number) => (whole ? part / whole : null);
 
@@ -137,6 +130,8 @@ export default function DashboardPage() {
           )}
         </div>
       )}
+
+      <AttentionSection ownerId={ownerId || undefined} />
 
       <section className="card mt-6 p-5">
         <h2 className="text-sm font-semibold text-slate-900">Clients by stage</h2>

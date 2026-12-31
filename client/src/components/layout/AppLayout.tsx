@@ -11,7 +11,9 @@ import {
   Server,
   Settings,
   UserCog,
+  SquareKanban,
   Users,
+  Zap,
 } from 'lucide-react';
 import { useAppDispatch, useAppSelector } from '@/app/hooks';
 import { loggedOut, selectCurrentUser, selectWorkspace } from '@/features/auth/authSlice';
@@ -23,10 +25,12 @@ import { cn, roleLabels } from '@/lib/utils';
 const nav = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/contacts', label: 'Contacts', icon: Users },
+  { to: '/board', label: 'Lead board', icon: SquareKanban },
   { to: '/companies', label: 'Companies', icon: Building2 },
   { to: '/email', label: 'Email campaigns', icon: Mail, end: true },
   { to: '/email/setup', label: 'Email setup', icon: Server },
   { to: '/linkedin', label: 'LinkedIn', icon: Linkedin, badge: 'linkedin' as const },
+  { to: '/automations', label: 'Automations', icon: Zap },
   { to: '/team', label: 'Team', icon: UserCog },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];

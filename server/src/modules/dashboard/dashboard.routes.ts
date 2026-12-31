@@ -63,7 +63,8 @@ router.get('/', async (req, res) => {
     emailsOpened,
     emailsClicked,
     emailsFailed,
-    replied,
+    campaignReplies,
+    notedReplies,
     unsubscribed,
     liReady,
     liSentConnect,
@@ -95,7 +96,12 @@ router.get('/', async (req, res) => {
     prisma.emailMessage.count({ where: { workspaceId: ws, status: 'SENT', sentAt: inPeriod, openedAt: { not: null }, ...contactOf } }),
     prisma.emailMessage.count({ where: { workspaceId: ws, status: 'SENT', sentAt: inPeriod, clickedAt: { not: null }, ...contactOf } }),
     prisma.emailMessage.count({ where: { workspaceId: ws, status: 'FAILED', sentAt: inPeriod, ...contactOf } }),
-    prisma.campaignEnrollment.count({ where: { campaign: { workspaceId: ws }, status: 'REPLIED', updatedAt: inPeriod, ...contactOf } }),
+    prisma.campaignEnrollment.findMany({ where: { campaign: { workspaceId: ws }, status: 'REPLIED', updatedAt: inPeriod, ...contactOf }, select: { contactId: true } }),
+    // Written by the "They replied" buttons (leads.routes.ts)
+    prisma.activity.findMany({
+      where: { workspaceId: ws, subject: { in: ['Replied by email', 'Replied on LinkedIn'] }, contactId: { not: null }, createdAt: inPeriod, ...contactOf },
+      select: { contactId: true },
+    }),
     prisma.contact.count({ where: { ...contactWhere, unsubscribedAt: inPeriod } }),
     prisma.linkedInOutreach.count({ where: { workspaceId: ws, status: 'READY', ...contactOf } }),
     prisma.linkedInOutreach.count({ where: { workspaceId: ws, status: 'SENT', kind: 'CONNECT', sentAt: inPeriod, ...contactOf } }),
@@ -118,6 +124,9 @@ router.get('/', async (req, res) => {
     prisma.linkedInOutreach.groupBy({ by: ['assigneeId'], where: { workspaceId: ws, status: 'SENT', sentAt: inPeriod }, _count: { _all: true } }),
     prisma.activity.groupBy({ by: ['authorId'], where: { workspaceId: ws, createdAt: inPeriod }, _count: { _all: true } }),
   ]);
+
+  // People, not messages: someone who replied twice counts once
+  const replied = new Set([...campaignReplies, ...notedReplies].map((r) => r.contactId)).size;
 
   // Campaign results for the running campaigns
   const campaignIds = activeCampaigns.map((c) => c.id);

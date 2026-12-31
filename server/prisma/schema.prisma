@@ -94,6 +94,26 @@ enum OutreachStatus {
   SKIPPED
 }
 
+enum AutomationTrigger {
+  LEAD_CREATED
+  FORM_SUBMITTED
+  OUTREACH_SENT
+  EMAIL_OPENED
+  EMAIL_CLICKED
+  REPLIED
+  LINKEDIN_CONNECTED
+  STAGE_CHANGED
+  NO_ACTIVITY
+}
+
+enum AutomationRunStatus {
+  PENDING
+  RUNNING
+  DONE
+  SKIPPED
+  FAILED
+}
+
 model Workspace {
   id        String   @id @default(cuid())
   name      String   @db.VarChar(120)
@@ -103,19 +123,20 @@ model Workspace {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  users      User[]
-  invites    Invite[]
-  companies  Company[]
-  contacts   Contact[]
-  stages     Stage[]
-  deals      Deal[]
-  activities Activity[]
-  senders    SenderAccount[]
-  templates  EmailTemplate[]
-  campaigns  Campaign[]
-  emails     EmailMessage[]
-  outreach   LinkedInOutreach[]
+  users       User[]
+  invites     Invite[]
+  companies   Company[]
+  contacts    Contact[]
+  stages      Stage[]
+  deals       Deal[]
+  activities  Activity[]
+  senders     SenderAccount[]
+  templates   EmailTemplate[]
+  campaigns   Campaign[]
+  emails      EmailMessage[]
+  outreach    LinkedInOutreach[]
   attachments Attachment[]
+  automations Automation[]
 }
 
 model User {
@@ -141,6 +162,7 @@ model User {
   campaigns          Campaign[]
   outreach           LinkedInOutreach[]
   attachments        Attachment[]
+  automations        Automation[]
 
   @@index([workspaceId])
 }
@@ -210,14 +232,15 @@ model Contact {
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
 
-  workspace   Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  owner       User?                @relation(fields: [ownerId], references: [id], onDelete: SetNull)
-  company     Company?             @relation(fields: [companyId], references: [id], onDelete: SetNull)
-  deals       Deal[]
-  activities  Activity[]
-  enrollments CampaignEnrollment[]
-  emails      EmailMessage[]
-  outreach    LinkedInOutreach[]
+  workspace      Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  owner          User?                @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  company        Company?             @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  deals          Deal[]
+  activities     Activity[]
+  enrollments    CampaignEnrollment[]
+  emails         EmailMessage[]
+  outreach       LinkedInOutreach[]
+  automationRuns AutomationRun[]
 
   @@index([workspaceId, createdAt])
   @@index([workspaceId, email])
@@ -496,4 +519,43 @@ model Attachment {
   uploadedBy User?     @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
 
   @@index([workspaceId])
+}
+
+/// A rule: when `trigger` happens to a lead that matches `conditions`, do `actions` (see services/automations.ts).
+model Automation {
+  id          String            @id @default(cuid())
+  workspaceId String
+  createdById String?
+  name        String            @db.VarChar(120)
+  enabled     Boolean           @default(true)
+  trigger     AutomationTrigger
+  conditions  Json
+  actions     Json
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  workspace Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy User?           @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  runs      AutomationRun[]
+
+  @@index([workspaceId, enabled, trigger])
+}
+
+/// One rule applied to one lead: waiting, or what came of it.
+model AutomationRun {
+  id           String              @id @default(cuid())
+  automationId String
+  contactId    String
+  status       AutomationRunStatus @default(PENDING)
+  result       String?             @db.VarChar(1000)
+  createdAt    DateTime            @default(now())
+  finishedAt   DateTime?
+  updatedAt    DateTime            @updatedAt
+
+  automation Automation @relation(fields: [automationId], references: [id], onDelete: Cascade)
+  contact    Contact    @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@index([automationId, contactId, createdAt])
+  @@index([contactId])
 }

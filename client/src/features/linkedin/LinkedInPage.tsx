@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, Copy, UserCheck, ExternalLink, Linkedin, Plus, RotateCcw, Search, Sparkles, Trash2, Undo2, X } from 'lucide-react';
+import { Check, Copy, UserCheck, ExternalLink, Linkedin, MessageSquareReply, Plus, RotateCcw, Search, Sparkles, Trash2, Undo2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Avatar, Badge, EmptyState, PageHeader, PageLoader, Pagination, Spinner } from '@/components/ui';
 import { useDebounce } from '@/hooks/useDebounce';
@@ -16,6 +16,8 @@ import {
   useRegenerateLinkedInItemMutation,
   useUpdateLinkedInItemMutation,
 } from './linkedinApi';
+import { useMarkRepliedMutation } from '@/features/leads/leadsApi';
+import { LinkedInConnect } from './LinkedInConnect';
 import { QueueLinkedInModal } from './QueueLinkedInModal';
 import { confirmDialog } from '@/components/ui/ConfirmDialog';
 
@@ -29,6 +31,7 @@ const tabs: { id: Tab; label: string }[] = [
 export default function LinkedInPage() {
   const { editAll } = usePermissions();
   const { data: team = [] } = useGetTeamQuery();
+  const [view, setView] = useState<'queue' | 'connect'>('queue');
   const [tab, setTab] = useState<Tab>('open');
   const [assigneeId, setAssigneeId] = useState('me');
   const [kind, setKind] = useState<LinkedInKind | ''>('');
@@ -59,7 +62,22 @@ export default function LinkedInPage() {
         }
       />
 
-      {summary && (summary.ready > 0 || summary.sentToday > 0 || summary.drafting > 0) && (
+      <div className="mb-5 inline-flex rounded-lg bg-slate-100 p-0.5 text-sm">
+        {(
+          [
+            ['queue', 'Messages'],
+            ['connect', 'Connect and sync'],
+          ] as const
+        ).map(([k, label]) => (
+          <button key={k} onClick={() => setView(k)} aria-pressed={view === k} className={cn('rounded-md px-3 py-1.5', view === k ? 'bg-white font-medium shadow-sm' : 'text-slate-600')}>
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {view === 'connect' && <LinkedInConnect />}
+
+      {view === 'queue' && summary && (summary.ready > 0 || summary.sentToday > 0 || summary.drafting > 0) && (
         <p className="mb-4 text-sm text-slate-600">
           <span className="font-semibold text-slate-900">{summary.ready}</span> ready for you ·{' '}
           <span className="font-semibold text-slate-900">{summary.sentToday}</span> sent today
@@ -72,7 +90,7 @@ export default function LinkedInPage() {
         </p>
       )}
 
-      <div className="card overflow-hidden">
+      <div className={cn('card overflow-hidden', view !== 'queue' && 'hidden')}>
         <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 p-3">
           <div className="flex rounded-lg bg-slate-100 p-0.5">
             {tabs.map((t) => (
@@ -152,6 +170,7 @@ function QueueItem({ item }: { item: LinkedInItem }) {
   const [update, { isLoading: saving }] = useUpdateLinkedInItemMutation();
   const [regenerate, { isLoading: regenerating }] = useRegenerateLinkedInItemMutation();
   const [remove] = useDeleteLinkedInItemMutation();
+  const [markReplied, { isLoading: marking }] = useMarkRepliedMutation();
   useEffect(() => setText(item.message), [item.message]);
 
   const name = personName(item.contact);
@@ -276,6 +295,15 @@ function QueueItem({ item }: { item: LinkedInItem }) {
               onClick={() => void run(update({ id: item.id, connected: true }).unwrap(), 'Marked as connected. Queue a follow-up message for them.')}
             >
               <UserCheck className="h-4 w-4" /> They accepted
+            </button>
+          )}
+          {item.status === 'SENT' && (
+            <button
+              className="btn-secondary btn-sm"
+              disabled={marking}
+              onClick={() => void run(markReplied({ id: item.contact.id, channel: 'LINKEDIN' }).unwrap(), 'Reply noted. Campaigns writing to them have stopped.')}
+            >
+              <MessageSquareReply className="h-4 w-4" /> They replied
             </button>
           )}
           {!open && (

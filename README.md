@@ -115,6 +115,16 @@ URL; invite links point there). For email campaigns also set `ENCRYPTION_KEY` an
 `https://` URL), and `ANTHROPIC_API_KEY` for the AI writer. `npm run build` then `npm start`: the API serves the
 built web app and runs the campaign sender. Run a single instance of the app.
 
+## Lead board, scores and automations
+
+- **Lead board** (`/board`): contacts as cards by stage. **Score** (0-100, `services/lead-score.ts`) is worked out on request from
+  contact details and engagement. The dashboard's *Needs attention* lists due follow-ups, hot leads and quiet leads.
+- **Automations** (`/automations`, `services/automations.ts`): rules made of a trigger, conditions and up to five actions. Events are
+  saved as pending runs and carried out by the background worker, so `WORKER_ENABLED` must be on. Managers and admins edit rules.
+  Changes made by a rule don't trigger other rules, and file imports don't count as new leads.
+- **LinkedIn → Connect and sync**: marks contacts as connected from LinkedIn's own `Connections.csv` export. LinkedIn's messaging API
+  is for approved partners only, so messages are prepared here and sent by a person.
+
 ## Website forms (WordPress Contact Form 7)
 
 Settings → Website forms → **Connect my website** creates a private form key, then **Download crm-forms.zip**

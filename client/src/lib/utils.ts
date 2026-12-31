@@ -124,6 +124,14 @@ export const lifecycleLabels: Record<LifecycleStage, string> = {
   DISQUALIFIED: 'Disqualified',
 };
 
+/** The 15 stages, grouped by where the lead is in the sale. */
+export const stageGroups: { title: string; stages: LifecycleStage[] }[] = [
+  { title: 'New', stages: ['NEW_LEAD', 'NOT_CONTACTED'] },
+  { title: 'In outreach', stages: ['CONTACTED', 'FOLLOW_UP_PENDING', 'RESPONDED', 'NO_RESPONSE'] },
+  { title: 'In discussion', stages: ['INTERESTED', 'MEETING_SCHEDULED', 'PROPOSAL_SENT', 'NEGOTIATION', 'ON_HOLD'] },
+  { title: 'Closed', stages: ['CONVERTED_WON', 'NOT_INTERESTED', 'LOST_NOT_CONVERTED', 'DISQUALIFIED'] },
+];
+
 /** What each stage means, shown as a tooltip. */
 export const lifecycleHelp: Record<LifecycleStage, string> = {
   NEW_LEAD: 'Newly identified prospect.',

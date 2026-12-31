@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import multer from 'multer';
 import { LifecycleStage, LinkedInKind, LinkedInStatus, OutreachStatus, Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../../lib/prisma.js';
@@ -6,6 +7,8 @@ import { idParam, optionalText, pageMeta, paginate, parse } from '../../lib/vali
 import { AppError, notFound } from '../../lib/errors.js';
 import { canEditAll, forbidden, resolveOwner, userSummary } from '../../lib/access.js';
 import { currentUser, type AuthUser } from '../../middleware/auth.js';
+import { leadEvent } from '../../services/automations.js';
+import { readConnections } from '../../services/linkedin-connections.js';
 import { mergeFields } from '../../services/render.js';
 import { CONNECT_NOTE_LIMIT, aiCredentialsPresent, aiNotConfigured, writeMessage } from '../../services/ai-writer.js';
 
@@ -85,6 +88,71 @@ router.get('/summary', async (req, res) => {
     }),
   ]);
   res.json({ ready: mine, drafting, sentToday });
+});
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 1 } });
+
+/**
+ * Sync connections from LinkedIn's own data export (Connections.csv): contacts found in the file are marked as
+ * connected. People who aren't in the CRM are only counted, unless `addNew` is on.
+ */
+router.post('/connections', upload.single('file'), async (req, res) => {
+  const me = currentUser(req);
+  if (!req.file) throw new AppError(422, 'Choose the Connections.csv file from LinkedIn', 'VALIDATION_ERROR');
+  const { addNew } = parse(z.object({ addNew: z.enum(['true', 'false']).default('false') }), req.body ?? {});
+  const people = readConnections(req.file.buffer);
+
+  const contacts = await prisma.contact.findMany({
+    where: { workspaceId: me.workspaceId },
+    select: { id: true, email: true, linkedinUrl: true, linkedinStatus: true, ownerId: true },
+  });
+  const byUrl = new Map(contacts.filter((c) => c.linkedinUrl).map((c) => [c.linkedinUrl!, c]));
+  const byEmail = new Map(contacts.filter((c) => c.email).map((c) => [c.email!.toLowerCase(), c]));
+  const matched = new Set<string>();
+  const connect = new Set<string>();
+  const fresh: typeof people = [];
+  for (const p of people) {
+    const c = byUrl.get(p.url) ?? (p.email ? byEmail.get(p.email) : undefined);
+    if (!c) {
+      fresh.push(p);
+      continue;
+    }
+    matched.add(c.id);
+    // Reps update their own and unowned contacts only, as everywhere else.
+    if (c.linkedinStatus !== 'CONNECTED' && (canEditAll(me) || !c.ownerId || c.ownerId === me.id)) connect.add(c.id);
+  }
+  const ids = [...connect];
+  await prisma.contact.updateMany({ where: { id: { in: ids } }, data: { linkedinStatus: 'CONNECTED' } });
+
+  let added = 0;
+  if (addNew === 'true' && fresh.length) {
+    const names = [...new Set(fresh.flatMap((p) => (p.company ? [p.company] : [])))];
+    const key = (name: string) => name.toLowerCase();
+    const load = async () =>
+      new Map((await prisma.company.findMany({ where: { workspaceId: me.workspaceId, name: { in: names } }, select: { id: true, name: true } })).map((c) => [key(c.name), c.id]));
+    const have = await load();
+    const missing = [...new Map(names.filter((n) => !have.has(key(n))).map((n) => [key(n), n])).values()];
+    await prisma.company.createMany({ data: missing.map((name) => ({ workspaceId: me.workspaceId, ownerId: me.id, name })) });
+    const companies = missing.length ? await load() : have;
+    const made = await prisma.contact.createMany({
+      data: fresh.map((p) => ({
+        workspaceId: me.workspaceId,
+        ownerId: me.id,
+        firstName: p.firstName,
+        lastName: p.lastName,
+        email: p.email,
+        jobTitle: p.jobTitle,
+        companyId: p.company ? (companies.get(key(p.company)) ?? null) : null,
+        linkedinUrl: p.url,
+        linkedinStatus: 'CONNECTED' as const,
+        source: 'LinkedIn connections',
+      })),
+    });
+    added = made.count;
+  }
+  // Wait for this one: "newly connected" rules should be queued before the answer says so.
+  await leadEvent('LINKEDIN_CONNECTED', me.workspaceId, ids);
+  res.json({ inFile: people.length, matched: matched.size, newlyConnected: ids.length, notInCrm: fresh.length, added });
 });
 
 const bulkBody = z
@@ -211,6 +279,7 @@ router.patch('/:id', async (req, res) => {
   );
   if (body.connected) {
     await prisma.contact.update({ where: { id: item.contactId }, data: { linkedinStatus: 'CONNECTED' } });
+    if (item.contact.linkedinStatus !== 'CONNECTED') void leadEvent('LINKEDIN_CONNECTED', me.workspaceId, item.contactId);
   }
   const sending = body.status === 'SENT' && item.status !== 'SENT';
   const updated = await prisma.linkedInOutreach.update({
@@ -237,6 +306,7 @@ router.patch('/:id', async (req, res) => {
         completedAt: new Date(),
       },
     });
+    void leadEvent('OUTREACH_SENT', me.workspaceId, updated.contactId);
   }
   res.json(updated);
 });

@@ -9,6 +9,7 @@ import { usePermissions } from '@/hooks/usePermissions';
 import { cn, formatDate, getErrorMessage, lifecycleHelp, lifecycleLabels, personName } from '@/lib/utils';
 import type { BulkContactAction, Contact, LifecycleStage, LinkedInStatus } from '@/types';
 import { LinkedInStatusBadge, linkedinStatusLabels } from '@/features/email/outreach';
+import { ScoreBadge } from '@/features/leads/ScoreBadge';
 import { useGetTeamQuery } from '@/features/team/teamApi';
 import { useBulkContactsMutation, useDeleteContactMutation, useGetContactsQuery, useUpdateContactMutation } from './contactsApi';
 import { AddToCampaignModal } from '@/features/email/AddToCampaignModal';
@@ -240,10 +241,11 @@ export default function ContactsPage() {
                   <th>Name</th>
                   <th>Company</th>
                   <th>Stage</th>
+                  <th>Score</th>
                   <th>LinkedIn</th>
                   <th>Phone</th>
                   <th>Added</th>
-                  <th className="sticky right-0 z-20 w-24 bg-slate-50 text-right shadow-[inset_1px_0_0_#e2e8f0,inset_0_-1px_0_#e2e8f0]">Actions</th>
+                  <th className="sticky right-0 z-20 w-24 bg-slate-50 text-right shadow-[inset_1px_0_0_#e2e8f0,inset_0_-1px_0_#e2e8f0,8px_0_0_#f8fafc]">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -306,6 +308,7 @@ export default function ContactsPage() {
                         {saving === c.id && <Spinner />}
                       </div>
                     </td>
+                    <td>{c.score && <ScoreBadge score={c.score} />}</td>
                     <td>
                       <div className="flex flex-wrap items-center gap-1">
                         <LinkedInStatusBadge status={c.linkedinStatus} />
@@ -314,7 +317,7 @@ export default function ContactsPage() {
                     </td>
                     <td>{c.phone ?? <span className="text-slate-400">—</span>}</td>
                     <td className="whitespace-nowrap">{formatDate(c.createdAt, false)}</td>
-                    <td className="sticky right-0 bg-white shadow-[inset_1px_0_0_#f1f5f9]">
+                    <td className="sticky right-0 bg-white shadow-[inset_1px_0_0_#f1f5f9,8px_0_0_#fff]">
                       {canEdit(c.ownerId) && (
                         <div className="flex justify-end gap-1">
                           <button className="btn-ghost btn-sm" onClick={() => setEditing(c)} aria-label={`Edit ${personName(c)}`} title="Edit">

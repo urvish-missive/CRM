@@ -8,6 +8,7 @@ import { assertCanEdit, canEditAll, canEditOwned, forbidden, userSummary } from 
 import { currentUser, type AuthUser } from '../../middleware/auth.js';
 import { mergeFields } from '../../services/render.js';
 import { firstRunAt, isValidTimeZone } from '../../services/schedule.js';
+import { campaignsFedByRules, leadEvent } from '../../services/automations.js';
 import { checkStepAttachments, stepAttachmentsSchema } from '../../services/attachments.js';
 import { CONNECT_NOTE_LIMIT, aiCredentialsPresent, aiNotConfigured, writeMessage } from '../../services/ai-writer.js';
 
@@ -303,6 +304,7 @@ router.patch('/:id/enrollments/:enrollmentId', async (req, res) => {
         completedAt: new Date(),
       },
     });
+    void leadEvent('REPLIED', me.workspaceId, enrollment.contactId);
   }
   res.json(updated);
 });
@@ -334,7 +336,8 @@ router.post('/:id/start', async (req, res) => {
     throw new AppError(422, `Step ${unfilled.position + 1} still has ${what} to fill in`, 'VALIDATION_ERROR');
   }
   const count = await prisma.campaignEnrollment.count({ where: { campaignId: id } });
-  if (!count) throw new AppError(422, 'Add contacts before starting', 'VALIDATION_ERROR');
+  // A campaign that an automation adds people to can start empty and wait for them.
+  if (!count && !(await campaignsFedByRules(me.workspaceId)).has(id)) throw new AppError(422, 'Add contacts before starting', 'VALIDATION_ERROR');
 
   const first = campaign.steps[0]!;
   await prisma.$transaction([

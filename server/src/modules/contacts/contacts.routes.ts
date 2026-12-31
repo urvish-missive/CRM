@@ -9,6 +9,8 @@ import { normalizeLinkedInUrl } from '../../lib/linkedin.js';
 import { lookupLinkedIn } from '../../services/linkedin-lookup.js';
 import { badRequest, notFound } from '../../lib/errors.js';
 import { assertCanEdit, assertLinks, canEditOwned, resolveOwner, userSummary } from '../../lib/access.js';
+import { leadEvent } from '../../services/automations.js';
+import { scoreLeads } from '../../services/lead-score.js';
 import { currentUser } from '../../middleware/auth.js';
 
 const router = Router();
@@ -101,7 +103,8 @@ router.get('/', async (req, res) => {
       ...paginate(q.page, q.pageSize),
     }),
   ]);
-  res.json({ data: rows.map(serialize), meta: pageMeta(q.page, q.pageSize, total) });
+  const scores = await scoreLeads(me.workspaceId, rows);
+  res.json({ data: rows.map((r) => ({ ...serialize(r), score: scores.get(r.id) })), meta: pageMeta(q.page, q.pageSize, total) });
 });
 
 /** Small list for pickers. */
@@ -166,7 +169,8 @@ router.get('/lookup-linkedin', async (req, res) => {
 router.get('/:id', async (req, res) => {
   const me = currentUser(req);
   const { id } = parse(idParam, req.params);
-  res.json(serialize(await getContact(me.workspaceId, id)));
+  const contact = await getContact(me.workspaceId, id);
+  res.json({ ...serialize(contact), score: (await scoreLeads(me.workspaceId, [contact])).get(id) });
 });
 
 router.post('/', async (req, res) => {
@@ -178,6 +182,7 @@ router.post('/', async (req, res) => {
     data: { ...body, ownerId, workspaceId: me.workspaceId },
     include: contactInclude,
   });
+  void leadEvent('LEAD_CREATED', me.workspaceId, contact.id);
   res.status(201).json(serialize(contact));
 });
 
@@ -190,6 +195,8 @@ router.patch('/:id', async (req, res) => {
   await assertLinks(me.workspaceId, { companyId: body.companyId });
   const ownerId = await resolveOwner(me, body.ownerId);
   const contact = await prisma.contact.update({ where: { id }, data: { ...body, ownerId }, include: contactInclude });
+  if (contact.lifecycle !== current.lifecycle) void leadEvent('STAGE_CHANGED', me.workspaceId, id);
+  if (contact.linkedinStatus === 'CONNECTED' && current.linkedinStatus !== 'CONNECTED') void leadEvent('LINKEDIN_CONNECTED', me.workspaceId, id);
   res.json(serialize(contact));
 });
 
@@ -218,7 +225,7 @@ router.post('/bulk', async (req, res) => {
   const body = parse(bulkBody, req.body);
   const found = await prisma.contact.findMany({
     where: { workspaceId: me.workspaceId, id: { in: body.ids } },
-    select: { id: true, ownerId: true },
+    select: { id: true, ownerId: true, lifecycle: true },
   });
   const ids = found.filter((c) => canEditOwned(me, c.ownerId)).map((c) => c.id);
   const skipped = found.length - ids.length;
@@ -230,6 +237,7 @@ router.post('/bulk', async (req, res) => {
       break;
     case 'setLifecycle':
       affected = (await prisma.contact.updateMany({ where: { id: { in: ids } }, data: { lifecycle: body.lifecycle } })).count;
+      void leadEvent('STAGE_CHANGED', me.workspaceId, found.filter((c) => ids.includes(c.id) && c.lifecycle !== body.lifecycle).map((c) => c.id));
       break;
     case 'setOwner': {
       const ownerId = await resolveOwner(me, body.ownerId);

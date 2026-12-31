@@ -13,6 +13,8 @@ const CompanyDetailPage = lazy(() => import('@/features/companies/CompanyDetailP
 const EmailCampaignsPage = lazy(() => import('@/features/email/EmailCampaignsPage'));
 const EmailSetupPage = lazy(() => import('@/features/email/EmailSetupPage'));
 const LinkedInPage = lazy(() => import('@/features/linkedin/LinkedInPage'));
+const LeadBoardPage = lazy(() => import('@/features/leads/LeadBoardPage'));
+const AutomationsPage = lazy(() => import('@/features/automations/AutomationsPage'));
 const TeamPage = lazy(() => import('@/features/team/TeamPage'));
 const SettingsPage = lazy(() => import('@/features/settings/SettingsPage'));
 
@@ -35,6 +37,8 @@ export default function App() {
             <Route path="email" element={<EmailCampaignsPage />} />
             <Route path="email/setup" element={<EmailSetupPage />} />
             <Route path="linkedin" element={<LinkedInPage />} />
+            <Route path="board" element={<LeadBoardPage />} />
+            <Route path="automations" element={<AutomationsPage />} />
             <Route path="team" element={<TeamPage />} />
             <Route path="settings" element={<SettingsPage />} />
           </Route>

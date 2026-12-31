@@ -6,12 +6,14 @@ import { writeMessage } from './ai-writer.js';
 import { sendEmail } from './mailer.js';
 import { buildEmail, mergeFields } from './render.js';
 import { nextSendTime } from './schedule.js';
+import { campaignsFedByRules, findQuietLeads, leadEvent, runAutomations } from './automations.js';
 import { loadForSending, readStepAttachments } from './attachments.js';
 
 /**
  * Runs inside the API process every WORKER_INTERVAL_SECONDS:
  *  1. due campaign steps: sends emails, or puts LinkedIn messages in the rep's LinkedIn queue;
- *  2. LinkedIn queue items waiting for an AI draft.
+ *  2. LinkedIn queue items waiting for an AI draft;
+ *  3. automation rules (see automations.ts).
  * Each enrollment is claimed with a short lock first, so a second API process never sends twice.
  */
 const DAY = 24 * 60 * 60 * 1000;
@@ -29,15 +31,15 @@ export function startOutreachWorker() {
   const tick = async () => {
     if (running) return;
     running = true;
-    try {
-      await runCampaignSteps();
-      await draftLinkedInMessages();
-      await completeFinishedCampaigns();
-    } catch (err) {
-      logger.error({ err }, 'Outreach worker tick failed');
-    } finally {
-      running = false;
+    // Each job on its own: a problem in one must not hold up the others.
+    for (const job of [findQuietLeads, runAutomations, runCampaignSteps, draftLinkedInMessages, completeFinishedCampaigns]) {
+      try {
+        await job();
+      } catch (err) {
+        logger.error({ err, job: job.name }, 'Outreach worker job failed');
+      }
     }
+    running = false;
   };
   const timer = setInterval(() => void tick(), env.WORKER_INTERVAL_SECONDS * 1000);
   setTimeout(() => void tick(), 3000);
@@ -232,6 +234,7 @@ async function runStep(e: Loaded) {
       completedAt: new Date(),
     },
   });
+  void leadEvent('OUTREACH_SENT', e.campaign.workspaceId, e.contactId);
   await advance(e, msg.note);
 }
 
@@ -274,12 +277,15 @@ export async function draftLinkedInMessages() {
   }
 }
 
-/** A running campaign with nobody left in progress is finished. */
+/** A running campaign with nobody left in progress is finished, unless an automation keeps adding people to it. */
 async function completeFinishedCampaigns() {
   const active = await prisma.campaign.findMany({
     where: { status: 'ACTIVE', enrollments: { some: {} } },
     select: { id: true, _count: { select: { enrollments: { where: { status: 'ACTIVE' } } } } },
   });
-  const done = active.filter((c) => c._count.enrollments === 0).map((c) => c.id);
+  const idle = active.filter((c) => c._count.enrollments === 0).map((c) => c.id);
+  if (!idle.length) return;
+  const fed = await campaignsFedByRules();
+  const done = idle.filter((id) => !fed.has(id));
   if (done.length) await prisma.campaign.updateMany({ where: { id: { in: done } }, data: { status: 'COMPLETED' } });
 }

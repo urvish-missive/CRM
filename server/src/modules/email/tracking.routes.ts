@@ -1,6 +1,7 @@
 import express, { Router } from 'express';
 import { prisma } from '../../lib/prisma.js';
 import { logger } from '../../lib/logger.js';
+import { leadEvent } from '../../services/automations.js';
 import { verify } from '../../services/tracking.js';
 
 /** Public endpoints reached from inside sent emails: open pixel, click redirect, unsubscribe. */
@@ -8,18 +9,21 @@ const router = Router();
 const PIXEL = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
 const ID = /^[a-z0-9]{10,40}$/i;
 
+/** Set openedAt or clickedAt if it is still empty. True only for the first one, even when two arrive together. */
+async function first(id: string, field: 'openedAt' | 'clickedAt') {
+  const set = await prisma.emailMessage.updateMany({ where: { id, [field]: null }, data: { [field]: new Date() } });
+  return set.count === 1;
+}
+
 router.get('/o/:file', async (req, res) => {
   const id = req.params.file.replace(/\.gif$/, '');
   res.set({ 'Content-Type': 'image/gif', 'Cache-Control': 'no-store, max-age=0' }).end(PIXEL);
   if (!ID.test(id)) return;
   try {
-    const msg = await prisma.emailMessage.findUnique({ where: { id }, select: { openedAt: true } });
-    if (msg) {
-      await prisma.emailMessage.update({
-        where: { id },
-        data: { openCount: { increment: 1 }, ...(msg.openedAt ? {} : { openedAt: new Date() }) },
-      });
-    }
+    const msg = await prisma.emailMessage.findUnique({ where: { id }, select: { workspaceId: true, contactId: true } });
+    if (!msg) return;
+    await prisma.emailMessage.update({ where: { id }, data: { openCount: { increment: 1 } } });
+    if (await first(id, 'openedAt')) await leadEvent('EMAIL_OPENED', msg.workspaceId, msg.contactId);
   } catch (err) {
     logger.warn({ err }, 'Open tracking failed');
   }
@@ -34,19 +38,12 @@ router.get('/c/:id', async (req, res) => {
   }
   res.redirect(302, url);
   try {
-    const msg = await prisma.emailMessage.findUnique({ where: { id }, select: { clickedAt: true, openedAt: true } });
-    if (msg) {
-      const now = new Date();
-      await prisma.emailMessage.update({
-        where: { id },
-        data: {
-          clickCount: { increment: 1 },
-          ...(msg.clickedAt ? {} : { clickedAt: now }),
-          // A click proves the email was opened, even when images were blocked.
-          ...(msg.openedAt ? {} : { openedAt: now }),
-        },
-      });
-    }
+    const msg = await prisma.emailMessage.findUnique({ where: { id }, select: { workspaceId: true, contactId: true } });
+    if (!msg) return;
+    await prisma.emailMessage.update({ where: { id }, data: { clickCount: { increment: 1 } } });
+    // A click proves the email was opened, even when images were blocked.
+    if (await first(id, 'openedAt')) await leadEvent('EMAIL_OPENED', msg.workspaceId, msg.contactId);
+    if (await first(id, 'clickedAt')) await leadEvent('EMAIL_CLICKED', msg.workspaceId, msg.contactId);
   } catch (err) {
     logger.warn({ err }, 'Click tracking failed');
   }

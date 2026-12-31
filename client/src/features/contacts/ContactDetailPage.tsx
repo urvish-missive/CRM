@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Briefcase, Building2, Linkedin, Mail, Pencil, Phone, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowLeft, Briefcase, Building2, Linkedin, Mail, MessageSquareReply, Pencil, Phone, Sparkles, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge, Detail, LifecycleBadge, OwnerCell, PageLoader } from '@/components/ui';
 import { LinkedInStatusBadge } from '@/features/email/outreach';
@@ -8,6 +8,8 @@ import { AiWriterModal } from '@/features/ai/AiWriterModal';
 import { usePermissions } from '@/hooks/usePermissions';
 import { formatDate, getErrorMessage, personName } from '@/lib/utils';
 import { ActivityPanel } from '@/features/activities/ActivityPanel';
+import { useMarkRepliedMutation } from '@/features/leads/leadsApi';
+import { ScoreCard } from '@/features/leads/ScoreBadge';
 import { useDeleteContactMutation, useGetContactQuery } from './contactsApi';
 import { ContactFormModal } from './ContactFormModal';
 import { confirmDialog } from '@/components/ui/ConfirmDialog';
@@ -18,6 +20,7 @@ export default function ContactDetailPage() {
   const { canEdit } = usePermissions();
   const { data: contact, isLoading, error } = useGetContactQuery(id);
   const [remove] = useDeleteContactMutation();
+  const [markReplied, { isLoading: marking }] = useMarkRepliedMutation();
   const [editing, setEditing] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
 
@@ -33,6 +36,15 @@ export default function ContactDetailPage() {
       await remove(contact.id).unwrap();
       toast.success('Contact deleted');
       navigate('/contacts');
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    }
+  };
+
+  const replied = async () => {
+    try {
+      const { campaignsStopped } = await markReplied({ id: contact.id, channel: 'EMAIL' }).unwrap();
+      toast.success(`Reply noted${campaignsStopped ? '. Their campaign emails have stopped.' : ''}`);
     } catch (err) {
       toast.error(getErrorMessage(err));
     }
@@ -88,6 +100,9 @@ export default function ContactDetailPage() {
           )}
           {editable && (
             <>
+              <button className="btn-secondary" onClick={() => void replied()} disabled={marking} title="Notes the reply and stops campaigns that are still writing to them">
+                <MessageSquareReply className="h-4 w-4" /> They replied
+              </button>
               <button className="btn-secondary" onClick={() => setEditing(true)}>
                 <Pencil className="h-4 w-4" /> Edit
               </button>
@@ -146,7 +161,7 @@ export default function ContactDetailPage() {
               </Detail>
             )}
           </aside>
-
+          {contact.score && <ScoreCard score={contact.score} />}
         </div>
 
         <div className="lg:col-span-2">

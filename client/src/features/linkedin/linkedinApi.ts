@@ -35,6 +35,15 @@ export const linkedinApi = api.injectEndpoints({
       query: ({ id, ...body }) => ({ url: `/linkedin/${id}/regenerate`, method: 'POST', body }),
       invalidatesTags: ['LinkedIn'],
     }),
+    syncConnections: build.mutation<{ inFile: number; matched: number; newlyConnected: number; notInCrm: number; added: number }, { file: File; addNew: boolean }>({
+      query: ({ file, addNew }) => {
+        const body = new FormData();
+        body.append('file', file);
+        body.append('addNew', String(addNew));
+        return { url: '/linkedin/connections', method: 'POST', body };
+      },
+      invalidatesTags: ['LinkedIn', 'Contact', 'Company', 'Dashboard'],
+    }),
     deleteLinkedInItem: build.mutation<void, string>({
       query: (id) => ({ url: `/linkedin/${id}`, method: 'DELETE' }),
       invalidatesTags: ['LinkedIn'],
@@ -49,5 +58,6 @@ export const {
   useAddLinkedInMessageMutation,
   useUpdateLinkedInItemMutation,
   useRegenerateLinkedInItemMutation,
+  useSyncConnectionsMutation,
   useDeleteLinkedInItemMutation,
 } = linkedinApi;

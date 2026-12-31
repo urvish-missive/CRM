@@ -5,6 +5,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { prisma } from '../../lib/prisma.js';
 import { AppError } from '../../lib/errors.js';
 import { normalizeLinkedInUrl } from '../../lib/linkedin.js';
+import { leadEvent } from '../../services/automations.js';
 import { logger } from '../../lib/logger.js';
 
 /**
@@ -12,6 +13,8 @@ import { logger } from '../../lib/logger.js';
  * No login: the workspace's secret form key goes in the X-CRM-Key header (or a "crm_key" field).
  * Body: { form?: string, page?: string, fields: { "your-name": "...", "your-email": "...", ... } }
  *   (JSON or form-encoded; a flat body without "fields" works too).
+ * Other tools can post here as well (LinkedIn Lead Gen Forms through Zapier or Make): add "source" next to
+ * "fields" to say where the lead came from, e.g. "LinkedIn Lead Gen Form".
  * New people become New Lead contacts; someone already in the CRM (same email) gets their blanks filled in.
  * Every submission is kept as a note on the contact.
  */
@@ -105,7 +108,8 @@ router.post('/forms', async (req, res) => {
 
   const email = mapped.email?.toLowerCase() ?? null;
   const linkedinUrl = normalizeLinkedInUrl(mapped.linkedin);
-  const source = (formName ? `Website: ${formName}` : 'Website form').slice(0, 100);
+  const namedSource = body.fields && typeof body.fields === 'object' ? clean(body.source, 100) : null;
+  const source = namedSource ?? (formName ? `Website: ${formName}` : 'Website form').slice(0, 100);
 
   // Company: reuse one with the same name, otherwise create it.
   let companyId: string | null = null;
@@ -171,6 +175,8 @@ router.post('/forms', async (req, res) => {
     },
   });
 
+  void leadEvent('FORM_SUBMITTED', workspace.id, contactId);
+  if (created) void leadEvent('LEAD_CREATED', workspace.id, contactId);
   logger.info({ workspaceId: workspace.id, contactId, created }, 'Website form received');
   res.status(created ? 201 : 200).json({ ok: true, contactId, created });
 });
