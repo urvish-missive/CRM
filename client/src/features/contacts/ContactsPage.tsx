@@ -8,12 +8,13 @@ import { usePermissions } from '@/hooks/usePermissions';
 import { cn, formatDate, getErrorMessage, lifecycleHelp, lifecycleLabels, personName } from '@/lib/utils';
 import type { BulkContactAction, Contact, LifecycleStage } from '@/types';
 import { useGetTeamQuery } from '@/features/team/teamApi';
-import { useBulkContactsMutation, useDeleteContactMutation, useGetContactSourcesQuery, useGetContactsQuery, useUpdateContactMutation } from './contactsApi';
+import { useBulkContactsMutation, useDeleteContactMutation, useGetContactSourcesQuery, useGetContactsQuery, useUpdateContactMutation, type ContactSort } from './contactsApi';
 import { AddToCampaignModal } from '@/features/email/AddToCampaignModal';
 import { QueueLinkedInModal } from '@/features/linkedin/QueueLinkedInModal';
 import { ContactFormModal } from './ContactFormModal';
 import { WhatsAppLink } from './WhatsAppLink';
 import { ImportContactsModal } from './ImportContactsModal';
+import { SortHeader, type SortDir } from '@/components/ui/SortHeader';
 import { confirmDialog } from '@/components/ui/ConfirmDialog';
 
 export default function ContactsPage() {
@@ -21,6 +22,11 @@ export default function ContactsPage() {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [source, setSource] = useState('');
+  const [sort, setSort] = useState<{ by: ContactSort; dir: SortDir }>({ by: 'added', dir: 'desc' });
+  const changeSort = (next: typeof sort) => {
+    setSort(next);
+    setPage(1);
+  };
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [outreach, setOutreach] = useState<'email' | 'linkedin' | null>(null);
   const [formOpen, setFormOpen] = useState(false);
@@ -52,6 +58,8 @@ export default function ContactsPage() {
     search: debouncedSearch,
     lifecycle,
     source,
+    sort: sort.by,
+    dir: sort.dir,
   });
   const [bulk, { isLoading: bulkBusy }] = useBulkContactsMutation();
 
@@ -235,11 +243,11 @@ export default function ContactsPage() {
                       onChange={() => setSelected(allSelected ? new Set() : new Set(selectable.map((r) => r.id)))}
                     />
                   </th>
-                  <th>Name</th>
-                  <th>Company</th>
-                  <th>Stage</th>
-                  <th>Phone</th>
-                  <th>Added</th>
+                  <SortHeader label="Name" column="name" sort={sort} onSort={changeSort} />
+                  <SortHeader label="Company" column="company" sort={sort} onSort={changeSort} />
+                  <SortHeader label="Stage" column="stage" sort={sort} onSort={changeSort} />
+                  <SortHeader label="Phone" column="phone" sort={sort} onSort={changeSort} />
+                  <SortHeader label="Added" column="added" sort={sort} onSort={changeSort} first="desc" />
                   <th className="sticky right-0 z-20 w-24 bg-slate-50 text-right shadow-[inset_1px_0_0_#e2e8f0,inset_0_-1px_0_#e2e8f0,8px_0_0_#f8fafc]">Actions</th>
                 </tr>
               </thead>

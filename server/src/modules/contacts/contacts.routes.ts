@@ -63,7 +63,29 @@ const listQuery = paginationQuery.extend({
   /** NONE / REQUESTED / CONNECTED, or "nolink" for contacts without a LinkedIn profile. */
   linkedin: z.enum(['NONE', 'REQUESTED', 'CONNECTED', 'nolink']).optional(),
   doNotContact: z.enum(['true', 'false']).optional(),
+  sort: z.enum(['name', 'company', 'stage', 'phone', 'added']).default('added'),
+  /** Left out: newest first for Added, A to Z for the rest. */
+  dir: z.enum(['asc', 'desc']).optional(),
 });
+
+/** Stages sort in sales order, because MySQL sorts an enum by its position in the list. */
+function contactOrder(sort: z.infer<typeof listQuery>['sort'], dir: Prisma.SortOrder): Prisma.ContactOrderByWithRelationInput[] {
+  const newest: Prisma.ContactOrderByWithRelationInput = { createdAt: 'desc' };
+  // id settles ties: imported contacts share a day, and pages must not repeat or skip anyone
+  const last: Prisma.ContactOrderByWithRelationInput = { id: 'desc' };
+  switch (sort) {
+    case 'name':
+      return [{ firstName: dir }, { lastName: dir }, last];
+    case 'company':
+      return [{ company: { name: dir } }, newest, last];
+    case 'stage':
+      return [{ lifecycle: dir }, newest, last];
+    case 'phone':
+      return [{ phone: dir }, newest, last];
+    case 'added':
+      return [{ createdAt: dir }, last];
+  }
+}
 
 const contactInclude = {
   owner: userSummary,
@@ -96,16 +118,21 @@ router.get('/', async (req, res) => {
       ],
     }),
   };
-  const [total, rows] = await prisma.$transaction([
-    prisma.contact.count({ where }),
-    prisma.contact.findMany({
-      where,
-      include: contactInclude,
-      // id settles ties: imported contacts share a day, and pages must not repeat or skip anyone
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      ...paginate(q.page, q.pageSize),
-    }),
-  ]);
+  const orderBy = contactOrder(q.sort, q.dir ?? (q.sort === 'added' ? 'desc' : 'asc'));
+  const { skip, take } = paginate(q.page, q.pageSize);
+  const find = (part: Prisma.ContactWhereInput, skip: number, take: number) =>
+    take > 0 ? prisma.contact.findMany({ where: { AND: [where, part] }, include: contactInclude, orderBy, skip, take }) : [];
+  const total = await prisma.contact.count({ where });
+  let rows: ContactRow[];
+  if (q.sort === 'company' || q.sort === 'phone') {
+    // Contacts without a company or phone come last in both directions; MySQL would put them first for A to Z.
+    const field = q.sort === 'company' ? 'companyId' : 'phone';
+    const filled = await prisma.contact.count({ where: { AND: [where, { [field]: { not: null } }] } });
+    const first = await find({ [field]: { not: null } }, skip, Math.min(take, Math.max(0, filled - skip)));
+    rows = [...first, ...(await find({ [field]: null }, Math.max(0, skip - filled), take - first.length))];
+  } else {
+    rows = await find({}, skip, take);
+  }
   const scores = await scoreLeads(me.workspaceId, rows);
   res.json({ data: rows.map((r) => ({ ...serialize(r), score: scores.get(r.id) })), meta: pageMeta(q.page, q.pageSize, total) });
 });

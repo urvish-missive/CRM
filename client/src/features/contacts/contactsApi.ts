@@ -10,6 +10,7 @@ import type {
   Paginated,
   LinkedInStatus,
 } from '@/types';
+import type { SortDir } from '@/components/ui/SortHeader';
 
 export interface LinkedInLookup {
   linkedinUrl: string;
@@ -31,12 +32,16 @@ export interface LinkedInLookup {
   company?: { id: string | null; name: string } | null;
 }
 
+export type ContactSort = 'name' | 'company' | 'stage' | 'phone' | 'added';
+
 export interface ContactQuery extends PageParams {
   lifecycle?: LifecycleStage | '';
   ownerId?: string;
   companyId?: string;
   source?: string;
   linkedin?: LinkedInStatus | 'nolink' | '';
+  sort?: ContactSort;
+  dir?: SortDir;
 }
 
 export const contactsApi = api.injectEndpoints({
