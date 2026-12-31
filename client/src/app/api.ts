@@ -5,6 +5,7 @@ import {
   type FetchArgs,
   type FetchBaseQueryError,
 } from '@reduxjs/toolkit/query/react';
+import { withApiLoader } from './loading';
 import { loggedOut } from '@/features/auth/authSlice';
 
 interface TokenState {
@@ -26,7 +27,7 @@ const baseQueryWithAuth: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQuery
   api,
   extraOptions,
 ) => {
-  const result = await rawBaseQuery(args, api, extraOptions);
+  const result = await withApiLoader(api, Promise.resolve(rawBaseQuery(args, api, extraOptions)));
   const url = typeof args === 'string' ? args : args.url;
   if (result.error?.status === 401 && !url.startsWith('/auth/login')) {
     api.dispatch(loggedOut());

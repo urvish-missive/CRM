@@ -112,3 +112,16 @@
     @apply max-h-[60vh] overflow-auto;
   }
 }
+
+/* Bar of the API loader (components/ui/ApiLoader.tsx). */
+.api-loader-bar {
+  animation: api-loader 1.1s ease-in-out infinite;
+}
+@keyframes api-loader {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}

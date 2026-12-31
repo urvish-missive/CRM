@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { FileText, Image as ImageIcon, Paperclip, X } from 'lucide-react';
+import { withLoader } from '@/app/loading';
 import { toast } from 'sonner';
 import { Spinner } from '@/components/ui';
 import { useAppSelector } from '@/app/hooks';
@@ -59,9 +60,9 @@ export function StepAttachments({
 
   const open = async (id: string) => {
     const m = meta(id);
-    const res = await fetch(`${import.meta.env.VITE_API_URL || '/api'}/email/attachments/${id}`, {
+    const res = await withLoader(fetch(`${import.meta.env.VITE_API_URL || '/api'}/email/attachments/${id}`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
+    }));
     if (!res.ok) return toast.error('Could not open the file');
     const url = URL.createObjectURL(await res.blob());
     const a = document.createElement('a');

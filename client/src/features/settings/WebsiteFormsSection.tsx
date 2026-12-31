@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { AlertTriangle, Copy, Download, Eye, EyeOff, Globe, RefreshCw } from 'lucide-react';
+import { withLoader } from '@/app/loading';
 import { toast } from 'sonner';
 import { Spinner } from '@/components/ui';
 import { confirmDialog } from '@/components/ui/ConfirmDialog';
@@ -61,9 +62,9 @@ export function WebsiteFormsSection({ Section }: { Section: React.ComponentType<
   const download = async () => {
     setDownloading(true);
     try {
-      const res = await fetch(`${import.meta.env.VITE_API_URL || '/api'}/workspace/forms/wordpress-plugin`, {
+      const res = await withLoader(fetch(`${import.meta.env.VITE_API_URL || '/api'}/workspace/forms/wordpress-plugin`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
+      }));
       if (!res.ok) throw new Error('Could not build the plugin');
       const url = URL.createObjectURL(await res.blob());
       const a = document.createElement('a');
