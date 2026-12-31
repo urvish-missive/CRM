@@ -40,8 +40,8 @@ an AI message writer.
   to-dos with a due date and an assignee. **Tasks** lists overdue / today / upcoming work for you or anyone on the
   team; the sidebar shows how many are due.
 - **Dashboard**: won revenue, open pipeline (and probability-weighted value), win rate, average deal size and
-  days to close, for this month, quarter or year; won-by-month and forecast-by-month chart; pipeline by stage;
-  team leaderboard. Filter it to one rep.
+  days to close, for this week, month, quarter, year or custom dates; won-by-month and forecast-by-month chart; pipeline by stage;
+  team leaderboard.
 
 - **Email campaigns** (`/email`): one email or a sequence of steps (email, or LinkedIn tasks) with a wait in days
   before each. Sent from a rep's own mailbox over SMTP, with merge fields (`{{firstName|there}}`), optional AI

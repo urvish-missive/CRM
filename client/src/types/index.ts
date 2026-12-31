@@ -390,7 +390,7 @@ export type TaskSummary = Record<DueBucket, number>;
 
 // ---- Dashboard ----
 
-export type Period = 'month' | 'quarter' | 'year';
+export type Period = 'week' | 'month' | 'quarter' | 'year' | 'custom';
 
 export interface DashboardData {
   period: { name: Period; start: string; end: string };

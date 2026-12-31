@@ -10,12 +10,17 @@ import { currentUser } from '../../middleware/auth.js';
  */
 const router = Router();
 
-const query = z.object({
-  ownerId: z.string().max(50).optional(),
-  period: z.enum(['month', 'quarter', 'year']).default('month'),
-  /** The caller's timezone offset in minutes (from Date#getTimezoneOffset), so periods line up with theirs. */
-  tz: z.coerce.number().int().min(-840).max(840).default(0),
-});
+const query = z
+  .object({
+    ownerId: z.string().max(50).optional(),
+    period: z.enum(['week', 'month', 'quarter', 'year', 'custom']).default('month'),
+    /** First and last day (yyyy-mm-dd, both included) of a custom period. */
+    from: z.string().date().optional(),
+    to: z.string().date().optional(),
+    /** The caller's timezone offset in minutes (from Date#getTimezoneOffset), so periods line up with theirs. */
+    tz: z.coerce.number().int().min(-840).max(840).default(0),
+  })
+  .refine((q) => q.period !== 'custom' || (q.from && q.to && q.from <= q.to), 'Choose a start date and an end date after it');
 
 const DAY = 24 * 60 * 60 * 1000;
 const WEEKS = 8;
@@ -33,6 +38,21 @@ function weekStart(d: Date, tz: number) {
   return new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate() - day) + tz * 60 * 1000);
 }
 
+/** The period to report on, from `start` up to but not including `end`. */
+function periodRange(q: z.infer<typeof query>, now: Date) {
+  if (q.period === 'custom') {
+    const midnight = (day: string) => new Date(Date.parse(day) + q.tz * 60 * 1000);
+    return { start: midnight(q.from!), end: new Date(midnight(q.to!).getTime() + DAY) };
+  }
+  if (q.period === 'week') {
+    const start = weekStart(now, q.tz);
+    return { start, end: new Date(start.getTime() + 7 * DAY) };
+  }
+  const month = new Date(now.getTime() - q.tz * 60 * 1000).getUTCMonth();
+  const start = monthStart(now, { month: 0, quarter: -(month % 3), year: -month }[q.period], q.tz);
+  return { start, end: monthStart(start, { month: 1, quarter: 3, year: 12 }[q.period], q.tz) };
+}
+
 router.get('/', async (req, res) => {
   const me = currentUser(req);
   const q = parse(query, req.query);
@@ -40,9 +60,7 @@ router.get('/', async (req, res) => {
   const now = new Date();
 
   const local = new Date(now.getTime() - q.tz * 60 * 1000);
-  const offset = q.period === 'month' ? 0 : q.period === 'quarter' ? -(local.getUTCMonth() % 3) : -local.getUTCMonth();
-  const start = monthStart(now, offset, q.tz);
-  const end = monthStart(start, { month: 1, quarter: 3, year: 12 }[q.period], q.tz);
+  const { start, end } = periodRange(q, now);
   const inPeriod = { gte: start, lt: end };
 
   const contactWhere = { workspaceId: ws, ...(q.ownerId && { ownerId: q.ownerId === 'none' ? null : q.ownerId }) };
