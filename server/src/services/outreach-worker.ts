@@ -214,7 +214,7 @@ async function runStep(e: Loaded) {
   try {
     const { files, inlineCids } = await loadForSending(readStepAttachments(step.attachments));
     const email = buildEmail(msg.body, record.id, inlineCids);
-    await sendEmail(sender, { to: e.contact.email, subject: record.subject, ...email, attachments: files });
+    await sendEmail(sender, { recordId: record.id, to: e.contact.email, subject: record.subject, ...email, attachments: files });
   } catch (err) {
     await prisma.emailMessage.update({ where: { id: record.id }, data: { status: 'FAILED', error: shortError(err) } });
     await prisma.campaignEnrollment.update({

@@ -29,7 +29,13 @@ export function transportFor(sender: SenderAccount): Transporter {
   return transporter;
 }
 
+/** Sent emails carry their id in the Message-ID, so an answer to them can be recognised (reply-reader.ts). */
+const messageIdFor = (id: string, fromEmail: string) => `<crm-${id}@${fromEmail.split('@')[1] ?? 'crm.local'}>`;
+export const CRM_MESSAGE_ID = /<crm-([a-z0-9]{20,40})@/gi;
+
 export interface OutgoingEmail {
+  /** Id of the EmailMessage record. */
+  recordId?: string;
   to: string;
   subject: string;
   html: string;
@@ -42,6 +48,7 @@ export async function sendEmail(sender: SenderAccount, mail: OutgoingEmail) {
   return transportFor(sender).sendMail({
     from: { name: sender.fromName, address: sender.fromEmail },
     ...(sender.replyTo ? { replyTo: sender.replyTo } : {}),
+    ...(mail.recordId ? { messageId: messageIdFor(mail.recordId, sender.fromEmail) } : {}),
     to: mail.to,
     subject: mail.subject,
     html: mail.html,

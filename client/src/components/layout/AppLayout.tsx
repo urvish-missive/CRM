@@ -1,5 +1,5 @@
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Building2,
   LayoutDashboard,
@@ -16,6 +16,7 @@ import {
 import { useAppDispatch, useAppSelector } from '@/app/hooks';
 import { loggedOut, selectCurrentUser, selectWorkspace } from '@/features/auth/authSlice';
 import { selectSidebarOpen, sidebarClosed, sidebarToggled } from '@/features/ui/uiSlice';
+import { NotificationBell, NotificationCenter } from '@/features/notifications/Notifications';
 import { useMeQuery } from '@/features/auth/authApi';
 import { cn, roleLabels } from '@/lib/utils';
 
@@ -37,6 +38,10 @@ export function AppLayout() {
   const location = useLocation();
   const workspace = useAppSelector(selectWorkspace);
   useMeQuery(); // validates the stored session on load
+
+  const [showNotifications, setShowNotifications] = useState(false);
+  const closeNotifications = useCallback(() => setShowNotifications(false), []);
+  const bell = <NotificationBell open={showNotifications} onClick={() => setShowNotifications((v) => !v)} className="ml-auto" />;
 
   useEffect(() => {
     dispatch(sidebarClosed());
@@ -60,6 +65,7 @@ export function AppLayout() {
           <span className="truncate font-semibold tracking-tight" title={workspace?.name}>
             {workspace?.name ?? 'Sales CRM'}
           </span>
+          {bell}
         </div>
         <nav className="flex-1 space-y-0.5 overflow-y-auto p-3">
           {nav.map(({ to, label, icon: Icon, end }) => (
@@ -107,8 +113,10 @@ export function AppLayout() {
           <Menu className="h-5 w-5" />
         </button>
         <span className="ml-2 truncate font-semibold">{workspace?.name ?? 'Sales CRM'}</span>
+        {bell}
       </header>
 
+      <NotificationCenter open={showNotifications} onClose={closeNotifications} />
       <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
         <Outlet />
       </main>

@@ -431,6 +431,24 @@ export interface SenderAccount {
   lastError: string | null;
 }
 
+/** Reading replies from a mailbox. */
+export interface RepliesStatus {
+  enabled: boolean;
+  host: string;
+  port: number;
+  lastCheckedAt: string | null;
+  lastError: string | null;
+}
+
+export interface AppNotification {
+  id: string;
+  contactId: string | null;
+  title: string;
+  body: string | null;
+  readAt: string | null;
+  createdAt: string;
+}
+
 export interface SenderInput {
   label: string;
   fromName: string;

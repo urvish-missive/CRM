@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Briefcase, Building2, Linkedin, Mail, MessageSquareReply, Pencil, Phone, Sparkles, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -8,6 +8,7 @@ import { AiWriterModal } from '@/features/ai/AiWriterModal';
 import { usePermissions } from '@/hooks/usePermissions';
 import { formatDate, getErrorMessage, personName } from '@/lib/utils';
 import { ActivityPanel } from '@/features/activities/ActivityPanel';
+import { useGetNotificationsQuery, useMarkNotificationsReadMutation } from '@/features/notifications/notificationsApi';
 import { useMarkRepliedMutation } from '@/features/leads/leadsApi';
 import { ScoreCard } from '@/features/leads/ScoreBadge';
 import { useDeleteContactMutation, useGetContactQuery } from './contactsApi';
@@ -23,6 +24,14 @@ export default function ContactDetailPage() {
   const [markReplied, { isLoading: marking }] = useMarkRepliedMutation();
   const [editing, setEditing] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
+
+  // Seeing the contact is seeing their reply.
+  const { data: notifications } = useGetNotificationsQuery();
+  const [markRead] = useMarkNotificationsReadMutation();
+  const hasUnread = notifications?.items.some((n) => n.contactId === id && !n.readAt) ?? false;
+  useEffect(() => {
+    if (hasUnread) void markRead({ contactId: id });
+  }, [hasUnread, id, markRead]);
 
   if (isLoading) return <PageLoader />;
   if (error || !contact) return <p className="card p-6 text-sm text-red-600">{getErrorMessage(error, 'Contact not found')}</p>;

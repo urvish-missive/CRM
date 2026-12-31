@@ -123,20 +123,22 @@ model Workspace {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  users       User[]
-  invites     Invite[]
-  companies   Company[]
-  contacts    Contact[]
-  stages      Stage[]
-  deals       Deal[]
-  activities  Activity[]
-  senders     SenderAccount[]
-  templates   EmailTemplate[]
-  campaigns   Campaign[]
-  emails      EmailMessage[]
-  outreach    LinkedInOutreach[]
-  attachments Attachment[]
-  automations Automation[]
+  users         User[]
+  invites       Invite[]
+  companies     Company[]
+  contacts      Contact[]
+  stages        Stage[]
+  deals         Deal[]
+  activities    Activity[]
+  senders       SenderAccount[]
+  templates     EmailTemplate[]
+  campaigns     Campaign[]
+  emails        EmailMessage[]
+  outreach      LinkedInOutreach[]
+  attachments   Attachment[]
+  automations   Automation[]
+  inboundEmails InboundEmail[]
+  notifications Notification[]
 }
 
 model User {
@@ -163,6 +165,7 @@ model User {
   outreach           LinkedInOutreach[]
   attachments        Attachment[]
   automations        Automation[]
+  notifications      Notification[]
 
   @@index([workspaceId])
 }
@@ -241,6 +244,8 @@ model Contact {
   emails         EmailMessage[]
   outreach       LinkedInOutreach[]
   automationRuns AutomationRun[]
+  inboundEmails  InboundEmail[]
+  notifications  Notification[]
 
   @@index([workspaceId, createdAt])
   @@index([workspaceId, email])
@@ -348,10 +353,12 @@ model SenderAccount {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
-  workspace Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  owner     User?          @relation(fields: [ownerId], references: [id], onDelete: SetNull)
-  campaigns Campaign[]
-  emails    EmailMessage[]
+  workspace     Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  owner         User?          @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  campaigns     Campaign[]
+  emails        EmailMessage[]
+  inbox         MailboxInbox?
+  inboundEmails InboundEmail[]
 
   @@index([workspaceId])
 }
@@ -558,4 +565,58 @@ model AutomationRun {
   @@index([status, createdAt])
   @@index([automationId, contactId, createdAt])
   @@index([contactId])
+}
+
+/// Reading replies from a sending mailbox (IMAP). No row yet means: on, with the usual server for that provider.
+model MailboxInbox {
+  senderId      String    @id
+  enabled       Boolean   @default(true)
+  /// Empty = worked out from the SMTP server.
+  host          String?   @db.VarChar(191)
+  port          Int       @default(993)
+  /// Where the last check stopped. Only valid together with uidValidity.
+  lastUid       Int?
+  uidValidity   String?   @db.VarChar(30)
+  lastCheckedAt DateTime?
+  lastError     String?   @db.VarChar(500)
+
+  sender SenderAccount @relation(fields: [senderId], references: [id], onDelete: Cascade)
+}
+
+/// Every email from a contact that was saved as a note, so the same one is never saved twice.
+model InboundEmail {
+  id          String   @id @default(cuid())
+  workspaceId String
+  senderId    String?
+  contactId   String
+  /// SHA-256 of the Message-ID.
+  messageKey  String   @db.Char(64)
+  receivedAt  DateTime
+  createdAt   DateTime @default(now())
+
+  workspace Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  sender    SenderAccount? @relation(fields: [senderId], references: [id], onDelete: SetNull)
+  contact   Contact        @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, messageKey])
+  @@index([contactId])
+}
+
+/// One row per person who should see it.
+model Notification {
+  id          String    @id @default(cuid())
+  workspaceId String
+  userId      String
+  contactId   String?
+  title       String    @db.VarChar(200)
+  body        String?   @db.VarChar(300)
+  readAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contact   Contact?  @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+  @@index([userId, createdAt])
 }

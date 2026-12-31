@@ -3,9 +3,11 @@ import { createApp } from './app.js';
 import { logger } from './lib/logger.js';
 import { prisma } from './lib/prisma.js';
 import { startOutreachWorker } from './services/outreach-worker.js';
+import { startReplyReader } from './services/reply-reader.js';
 
 const app = createApp();
 const stopWorker = startOutreachWorker();
+const stopReplyReader = startReplyReader();
 const server = app.listen(env.PORT, () => {
   logger.info(`API listening on http://localhost:${env.PORT}`);
 });
@@ -16,6 +18,7 @@ async function shutdown(signal: string) {
   shuttingDown = true;
   logger.info({ signal }, 'Shutting down');
   stopWorker();
+  stopReplyReader();
   server.close();
   try {
     await prisma.$disconnect();

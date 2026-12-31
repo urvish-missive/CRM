@@ -9,6 +9,8 @@ import { assertCanEdit, resolveOwner, userSummary } from '../../lib/access.js';
 import { currentUser } from '../../middleware/auth.js';
 import { createTransport, sendEmail } from '../../services/mailer.js';
 import { buildEmail } from '../../services/render.js';
+import { checkMailbox, inboxStatus, usualImapHost } from '../../services/reply-reader.js';
+import { tablesMissing } from '../../services/notifications.js';
 
 /** Sending accounts: the SMTP mailboxes campaign emails go out from. Passwords are stored encrypted and never returned. */
 const router = Router();
@@ -128,6 +130,52 @@ router.post('/:id/test', async (req, res) => {
     include,
   });
   res.json(serialize(updated));
+});
+
+/** Reading replies: how it stands for every mailbox. `null` until the database has the tables for it. */
+router.get('/replies', async (req, res) => {
+  const me = currentUser(req);
+  try {
+    const rows = await prisma.senderAccount.findMany({ where: { workspaceId: me.workspaceId }, include: { inbox: true } });
+    res.json(Object.fromEntries(rows.map((r) => [r.id, inboxStatus(r)])));
+  } catch (err) {
+    if (!tablesMissing(err)) throw err;
+    res.json(null);
+  }
+});
+
+router.put('/:id/replies', async (req, res) => {
+  const me = currentUser(req);
+  const { id } = parse(idParam, req.params);
+  const sender = await load(me.workspaceId, id);
+  assertCanEdit(me, sender.ownerId, 'sending account');
+  const { enabled, host, port } = parse(
+    z.object({ enabled: z.boolean(), host: z.string().trim().min(1, 'Enter the incoming mail server').max(191), port: z.coerce.number().int().min(1).max(65535) }),
+    req.body,
+  );
+  const data = { enabled, host: host === usualImapHost(sender.host) ? null : host, port, lastError: null };
+  const existing = await prisma.mailboxInbox.findUnique({ where: { senderId: id } });
+  const moved = existing && (existing.host !== data.host || existing.port !== port);
+  await prisma.mailboxInbox.upsert({
+    where: { senderId: id },
+    create: { senderId: id, ...data },
+    // Another server numbers its emails differently.
+    update: { ...data, ...(moved && { lastUid: null, uidValidity: null }) },
+  });
+  res.status(204).end();
+});
+
+router.post('/:id/replies/check', async (req, res) => {
+  const me = currentUser(req);
+  const { id } = parse(idParam, req.params);
+  const sender = await load(me.workspaceId, id);
+  assertCanEdit(me, sender.ownerId, 'sending account');
+  try {
+    res.json({ saved: await checkMailbox(id) });
+  } catch (err) {
+    if (tablesMissing(err)) throw err;
+    throw new AppError(422, err instanceof Error ? err.message : String(err), 'IMAP_FAILED');
+  }
 });
 
 export default router;

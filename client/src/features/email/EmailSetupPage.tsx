@@ -18,6 +18,7 @@ import {
   useUpdateTemplateMutation,
 } from './emailApi';
 import { CONNECT_NOTE_LIMIT, MessageEditor } from './outreach';
+import { MailboxReplies } from './MailboxReplies';
 import { placeholdersIn, templateLibrary, type LibraryTemplate } from './templateLibrary';
 import { confirmDialog } from '@/components/ui/ConfirmDialog';
 
@@ -128,6 +129,7 @@ function Senders() {
               <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100">
                 <div className="h-full rounded-full bg-brand-600" style={{ width: `${Math.min(100, (s.sentToday / s.dailyLimit) * 100)}%` }} />
               </div>
+              <MailboxReplies sender={s} editable={canEdit(s.ownerId)} />
               {canEdit(s.ownerId) && (
                 <div className="mt-4 flex gap-2">
                   <button className="btn-secondary btn-sm" onClick={() => setTesting(s)}>

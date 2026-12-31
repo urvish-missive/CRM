@@ -721,7 +721,7 @@ function CampaignEditor({ campaign, editable }: { campaign: CampaignDetail; edit
         </div>
       )}
       <p className="mt-4 text-xs text-slate-500">
-        Everyone gets the steps in order. A contact gets no more steps once you mark them as replied, they unsubscribe, or you stop them. Every
+        Everyone gets the steps in order. A contact gets no more steps once they reply (or you mark them as replied), they unsubscribe, or you stop them. Every
         email includes an unsubscribe link.
       </p>
       {previewFor !== null && steps[previewFor] && (

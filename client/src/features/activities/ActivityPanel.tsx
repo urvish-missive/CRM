@@ -9,6 +9,7 @@ import {
   Mail,
   MessageSquare,
   Phone,
+  Reply,
   Trash2,
   Users,
   type LucideIcon,
@@ -208,6 +209,8 @@ export function ActivityItem({ activity: a, links = {}, showLinks = false }: { a
   const Icon = activityIcons[a.type];
   const editable = canEditActivity(a);
   const isOpen = !a.completedAt;
+  /** Written by the server when a contact's email arrives (reply-reader.ts). */
+  const isReply = !a.author && (a.subject === 'Replied by email' || a.subject === 'New email from them');
   const overdue = isOpen && a.dueAt && new Date(a.dueAt) < startOfToday();
 
   const toggle = async () => {
@@ -247,8 +250,8 @@ export function ActivityItem({ activity: a, links = {}, showLinks = false }: { a
           {isOpen ? <Circle className="h-5 w-5" /> : <CheckCircle2 className="h-5 w-5" />}
         </button>
       ) : (
-        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-500">
-          <Icon className="h-3 w-3" />
+        <span className={cn('mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full', isReply ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500')}>
+          {isReply ? <Reply className="h-3 w-3" /> : <Icon className="h-3 w-3" />}
         </span>
       )}
       <div className="min-w-0 flex-1">
@@ -284,7 +287,7 @@ export function ActivityItem({ activity: a, links = {}, showLinks = false }: { a
           ))}
         </div>
         {a.body && (
-          <p className={cn('mt-1.5 whitespace-pre-wrap text-sm text-slate-600', !expanded && 'line-clamp-3')}>{a.body}</p>
+          <p className={cn('mt-1.5 whitespace-pre-wrap text-sm text-slate-600', !expanded && (isReply ? 'line-clamp-6' : 'line-clamp-3'))}>{a.body}</p>
         )}
         {expanded && editable && isOpen && (
           <ReassignRow activity={a} />

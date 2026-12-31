@@ -8,6 +8,7 @@ import type {
   ContactSelection,
   EnrollmentStatus,
   MessageTemplate,
+  RepliesStatus,
   SenderAccount,
   SenderInput,
   StepChannel,
@@ -42,6 +43,21 @@ export const emailApi = api.injectEndpoints({
     testSender: build.mutation<SenderAccount, { id: string; to?: string }>({
       query: ({ id, to }) => ({ url: `/email/senders/${id}/test`, method: 'POST', body: to ? { to } : {} }),
       invalidatesTags: ['Sender'],
+    }),
+
+    /** By mailbox id; null until the database has the tables for it. */
+    getRepliesStatus: build.query<Record<string, RepliesStatus> | null, void>({
+      query: () => '/email/senders/replies',
+      providesTags: ['Sender'],
+    }),
+    saveReplies: build.mutation<void, { id: string; enabled: boolean; host: string; port: number }>({
+      query: ({ id, ...body }) => ({ url: `/email/senders/${id}/replies`, method: 'PUT', body }),
+      invalidatesTags: ['Sender'],
+    }),
+    checkReplies: build.mutation<{ saved: number }, string>({
+      query: (id) => ({ url: `/email/senders/${id}/replies/check`, method: 'POST' }),
+      // Also after a failed check: the card shows what went wrong.
+      invalidatesTags: ['Sender', 'Notification', 'Activity', 'Contact', 'Campaign', 'Dashboard'],
     }),
 
     // ---- Templates ----
@@ -133,6 +149,9 @@ export const {
   useUpdateSenderMutation,
   useDeleteSenderMutation,
   useTestSenderMutation,
+  useGetRepliesStatusQuery,
+  useSaveRepliesMutation,
+  useCheckRepliesMutation,
   useGetTemplatesQuery,
   useCreateTemplateMutation,
   useUpdateTemplateMutation,

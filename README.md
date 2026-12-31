@@ -47,7 +47,7 @@ an AI message writer.
 - **Email campaigns** (`/email`): one email or a sequence of steps with a wait in days
   before each. Sent from a rep's own mailbox over SMTP, with merge fields (`{{firstName|there}}`), optional AI
   personalisation per contact, open and click tracking, and an unsubscribe link in every email. Mark a contact as
-  replied to stop their sequence (replies are not detected automatically). Add contacts from inside a campaign or by
+  replied to stop their sequence (done automatically for connected mailboxes, see *Email replies*). Add contacts from inside a campaign or by
   ticking them on **Contacts**.
 - **Email setup** (`/email/setup`): connect mailboxes (presets for Gmail, Microsoft 365, Hostinger and Zoho; passwords
   are stored encrypted), a daily sending limit per mailbox, a Test button, and reusable email templates.
@@ -119,6 +119,14 @@ built web app and runs the campaign sender. Run a single instance of the app.
 - **Automations** (`/automations`, `services/automations.ts`): rules made of a trigger, conditions and up to five actions. Events are
   saved as pending runs and carried out by the background worker, so `WORKER_ENABLED` must be on. Managers and admins edit rules.
   Changes made by a rule don't trigger other rules, and file imports don't count as new leads.
+
+## Email replies and notifications
+
+Every two minutes the server reads the inbox of each connected mailbox (IMAP, read-only, `services/reply-reader.ts`) with the
+same login as for sending. Emails from contacts become a note on the contact, stop their campaigns, run *They reply* rules and
+notify the owner (the bell; pop-ups while the CRM is open). Out-of-office replies are only noted; bounces and mail from other people are
+left alone. Switch it off or change the server per mailbox in **Email setup → Accounts**. Needs `WORKER_ENABLED`. Microsoft 365 does
+not allow password sign-in for reading mail, so replies to those mailboxes are not read.
 
 ## Website forms (WordPress Contact Form 7)
 
