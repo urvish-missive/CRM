@@ -59,6 +59,7 @@ const listQuery = paginationQuery.extend({
   lifecycle: z.nativeEnum(LifecycleStage).optional(),
   ownerId: z.string().optional(),
   companyId: z.string().optional(),
+  source: z.string().max(100).optional(),
   /** NONE / REQUESTED / CONNECTED, or "nolink" for contacts without a LinkedIn profile. */
   linkedin: z.enum(['NONE', 'REQUESTED', 'CONNECTED', 'nolink']).optional(),
   doNotContact: z.enum(['true', 'false']).optional(),
@@ -81,6 +82,7 @@ router.get('/', async (req, res) => {
     ...(q.lifecycle && { lifecycle: q.lifecycle }),
     ...(q.ownerId && { ownerId: q.ownerId === 'none' ? null : q.ownerId }),
     ...(q.companyId && { companyId: q.companyId }),
+    ...(q.source && { source: q.source }),
     ...(q.linkedin === 'nolink' ? { linkedinUrl: null } : q.linkedin ? { linkedinStatus: q.linkedin, linkedinUrl: { not: null } } : {}),
     ...(q.doNotContact && { doNotContact: q.doNotContact === 'true' }),
     ...(q.search && {
@@ -127,6 +129,17 @@ router.get('/options', async (req, res) => {
     select: { id: true, firstName: true, lastName: true, email: true, companyId: true },
   });
   res.json(rows);
+});
+
+/** Every source in use, for the filter on the contacts page. */
+router.get('/sources', async (req, res) => {
+  const me = currentUser(req);
+  const rows = await prisma.contact.groupBy({
+    by: ['source'],
+    where: { workspaceId: me.workspaceId, source: { not: null } },
+    orderBy: { source: 'asc' },
+  });
+  res.json(rows.map((r) => r.source).filter(Boolean));
 });
 
 async function getContact(workspaceId: string, id: string) {

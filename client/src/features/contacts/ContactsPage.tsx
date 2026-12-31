@@ -8,7 +8,7 @@ import { usePermissions } from '@/hooks/usePermissions';
 import { cn, formatDate, getErrorMessage, lifecycleHelp, lifecycleLabels, personName } from '@/lib/utils';
 import type { BulkContactAction, Contact, LifecycleStage } from '@/types';
 import { useGetTeamQuery } from '@/features/team/teamApi';
-import { useBulkContactsMutation, useDeleteContactMutation, useGetContactsQuery, useUpdateContactMutation } from './contactsApi';
+import { useBulkContactsMutation, useDeleteContactMutation, useGetContactSourcesQuery, useGetContactsQuery, useUpdateContactMutation } from './contactsApi';
 import { AddToCampaignModal } from '@/features/email/AddToCampaignModal';
 import { QueueLinkedInModal } from '@/features/linkedin/QueueLinkedInModal';
 import { ContactFormModal } from './ContactFormModal';
@@ -19,6 +19,7 @@ export default function ContactsPage() {
   const { canEdit, editAll } = usePermissions();
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
+  const [source, setSource] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [outreach, setOutreach] = useState<'email' | 'linkedin' | null>(null);
   const [formOpen, setFormOpen] = useState(false);
@@ -40,19 +41,23 @@ export default function ContactsPage() {
   }, []);
   const debouncedSearch = useDebounce(search);
   const { data: team = [] } = useGetTeamQuery();
+  const { data: sources = [] } = useGetContactSourcesQuery();
+  // Keep the chosen source listed even when its last contact was just changed or deleted.
+  const sourceOptions = source && !sources.includes(source) ? [source, ...sources] : sources;
 
   const { data, isLoading, isFetching, error } = useGetContactsQuery({
     page,
     pageSize: 25,
     search: debouncedSearch,
     lifecycle,
+    source,
   });
   const [bulk, { isLoading: bulkBusy }] = useBulkContactsMutation();
 
   useEffect(() => {
     setPage(1);
     setSelected(new Set());
-  }, [debouncedSearch, lifecycle]);
+  }, [debouncedSearch, lifecycle, source]);
 
   const rows = useMemo(() => data?.data ?? [], [data]);
   const selectable = rows.filter((r) => canEdit(r.ownerId));
@@ -162,6 +167,14 @@ export default function ContactsPage() {
               </option>
             ))}
           </select>
+          <select className="input w-auto max-w-[16rem]" value={source} onChange={(e) => setSource(e.target.value)} aria-label="Source">
+            <option value="">All sources</option>
+            {sourceOptions.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
           {ids.length > 0 && (
             <select className="input w-auto" value="" disabled={bulkBusy} onChange={(e) => void onBulk(e.target.value)} aria-label="Bulk actions">
               <option value="">{ids.length} selected…</option>
@@ -200,7 +213,7 @@ export default function ContactsPage() {
         ) : !rows.length ? (
           <EmptyState
             icon={Users}
-            title={debouncedSearch || lifecycle ? 'No matching contacts' : 'No contacts yet'}
+            title={debouncedSearch || lifecycle || source ? 'No matching contacts' : 'No contacts yet'}
             description="Add contacts one by one, or import a CSV from your spreadsheet or old CRM."
             action={
               <button className="btn-primary" onClick={() => setFormOpen(true)}>
