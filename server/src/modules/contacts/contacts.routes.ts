@@ -101,7 +101,8 @@ router.get('/', async (req, res) => {
     prisma.contact.findMany({
       where,
       include: contactInclude,
-      orderBy: { createdAt: 'desc' },
+      // id settles ties: imported contacts share a day, and pages must not repeat or skip anyone
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       ...paginate(q.page, q.pageSize),
     }),
   ]);

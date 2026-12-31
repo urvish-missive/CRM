@@ -130,7 +130,8 @@ export function ImportContactsModal({ open, onClose }: { open: boolean; onClose:
               <span className="font-medium">Outreach history:</span> "LinkedIn connection status" (sent, accepted) sets
               each contact's LinkedIn status, so nobody gets a second connection request. A "Lead status" of Not
               interested marks them <em>do not contact</em>, and Interested moves them to Qualified. Email sent and
-              follow-up dates are saved on the contact's timeline.
+              follow-up dates are saved on the contact's timeline. A "Date" or "Date added" column becomes the contact's
+              Added date.
             </p>
             <p>
               Placeholders such as NA or Not found are ignored. Contacts are matched by email, then LinkedIn profile,

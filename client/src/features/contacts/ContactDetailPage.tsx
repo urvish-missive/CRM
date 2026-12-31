@@ -154,7 +154,7 @@ export default function ContactDetailPage() {
               <OwnerCell owner={contact.owner} />
             </Detail>
             <Detail label="Source">{contact.source ?? '—'}</Detail>
-            <Detail label="Added">{formatDate(contact.createdAt)}</Detail>
+            <Detail label="Added">{formatDate(contact.createdAt, false)}</Detail>
             {contact.notes && (
               <Detail label="Notes">
                 <p className="whitespace-pre-wrap">{contact.notes}</p>

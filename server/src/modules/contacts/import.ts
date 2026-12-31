@@ -3,6 +3,7 @@ import { parse as parseCsv } from 'csv-parse/sync';
 import { LifecycleStage, LinkedInStatus } from '@prisma/client';
 import { z } from 'zod';
 import { canEditOwned } from '../../lib/access.js';
+import { dateStyleOf, parseAddedDate } from '../../lib/added-date.js';
 import type { AuthUser } from '../../middleware/auth.js';
 import { badRequest } from '../../lib/errors.js';
 import { normalizeLinkedInUrl } from '../../lib/linkedin.js';
@@ -12,7 +13,7 @@ import { prisma } from '../../lib/prisma.js';
  * Contact import from CSV or Excel (.xlsx, every sheet). Built for real prospect lists: it recognises common column
  * names, ignores placeholders like "NA" or "Not found", reads mailto: and hyperlinked cells, turns bare LinkedIn ids
  * into profile links, keeps rows that only name a company as companies, and records outreach history columns
- * (email sent, LinkedIn connection status, lead status) on the contact.
+ * (email sent, LinkedIn connection status, lead status) on the contact. A "Date added" column becomes the Added date.
  */
 
 type Field =
@@ -227,6 +228,14 @@ export async function importContacts(
     return createdCompany.id;
   }
 
+  // Judged over the whole file: a sheet can hold only ambiguous dates
+  const dateStyle = dateStyleOf(
+    tables.flatMap((t) => {
+      const at = t.header.flatMap((h, i) => (fieldFor(h) === 'dateAdded' ? [i] : []));
+      return t.rows.flatMap((row) => at.map((i) => readableDate(clean(row.cells[i]?.text))));
+    }),
+  );
+
   for (const table of tables) {
     const fields = table.header.map(fieldFor);
     for (const { line, cells } of table.rows) {
@@ -324,6 +333,11 @@ export async function importContacts(
         [r.notes, r.seniority && `Seniority: ${r.seniority}`, r.interests && `Interests: ${r.interests}`].filter(Boolean).join('\n') ||
         undefined;
 
+      const addedAt = r.dateAdded ? parseAddedDate(readableDate(r.dateAdded), dateStyle) : null;
+      if (r.dateAdded && !addedAt) {
+        warnings.push({ row: where, message: `"${r.dateAdded.slice(0, 40)}" is not a usable date added (unreadable or in the future); the import date is used` });
+      }
+
       const data = {
         firstName: firstName.slice(0, 100),
         lastName: lastName?.slice(0, 100) || null,
@@ -335,7 +349,7 @@ export async function importContacts(
       };
 
       // Same person: same email, else same LinkedIn profile, else same name at the same company.
-      const select = { id: true, ownerId: true, email: true, notes: true, lifecycle: true, linkedinStatus: true } as const;
+      const select = { id: true, ownerId: true, email: true, notes: true, lifecycle: true, linkedinStatus: true, createdAt: true } as const;
       const existing =
         (mail ? await prisma.contact.findFirst({ where: { workspaceId: me.workspaceId, email: mail }, select }) : null) ??
         (linkedinUrl ? await prisma.contact.findFirst({ where: { workspaceId: me.workspaceId, linkedinUrl }, select }) : null) ??
@@ -358,6 +372,8 @@ export async function importContacts(
             ...data,
             // Never overwrite an email, never move a LinkedIn status or stage backwards, append new notes.
             ...(!existing.email && mail && { email: mail }),
+            // First time they were listed counts as the day they were added
+            ...(addedAt && addedAt < existing.createdAt && { createdAt: addedAt }),
             ...(liStatus && statusRank[liStatus] > statusRank[existing.linkedinStatus] && { linkedinStatus: liStatus }),
             ...(lifecycle && (stageGiven || existing.lifecycle === 'NEW_LEAD') && { lifecycle }),
             ...(doNotContact && { doNotContact: true }),
@@ -372,6 +388,7 @@ export async function importContacts(
             ...data,
             email: mail,
             notes: noteText,
+            ...(addedAt && { createdAt: addedAt }),
             lifecycle,
             linkedinStatus: liStatus ?? 'NONE',
             doNotContact,

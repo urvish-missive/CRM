@@ -31,7 +31,8 @@ an AI message writer.
   LinkedIn id, ...), ignores placeholders such as NA or Not found, and matches existing contacts by email, then LinkedIn
   profile, then name and company. Rows with only a company become companies. Outreach columns are kept: "LinkedIn
   connection status" sets the contact's LinkedIn status (request sent / connected), a "Lead status" of Not interested
-  marks the contact **do not contact**, and email/follow-up dates go on the contact's timeline. Campaigns and the
+  marks the contact **do not contact**, and email/follow-up dates go on the contact's timeline. A "Date" or
+  "Date added" column sets the Added date; day-first dates that Excel misread as US dates are put right. Campaigns and the
   LinkedIn queue skip do-not-contact people and never send a second connection request.
 - **Deals pipeline**: a Kanban board you drag deals across, plus a sortable table (open / won / lost / all). Each deal
   has a value, expected close date, owner, company and contact. Moving a deal to Won or Lost closes it (and asks why
