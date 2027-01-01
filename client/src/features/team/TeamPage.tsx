@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Check, Copy, Link2, UserPlus, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { AlertTriangle, Check, CheckCircle2, Copy, Link2, UserPlus, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Avatar, Badge, Field, Modal, PageHeader, PageLoader, Spinner } from '@/components/ui';
 import { usePermissions } from '@/hooks/usePermissions';
@@ -164,12 +165,48 @@ export default function TeamPage() {
               </li>
             ))}
           </ul>
-          <p className="mt-2 text-xs text-slate-500">Lost an invite link? Invite the same email again to get a new one; the old link stops working.</p>
+          <p className="mt-2 text-xs text-slate-500">Email not received, or link lost? Invite the same address again to send a new link; the old one stops working.</p>
         </section>
       )}
 
       <InviteModal open={inviteOpen} onClose={() => setInviteOpen(false)} />
     </div>
+  );
+}
+
+/** Whether the invite was emailed, and if not, what to do. */
+function InviteDelivery({ created, onLeave }: { created: CreatedInvite; onLeave: () => void }) {
+  const to = <span className="font-medium text-slate-900">{created.email}</span>;
+  if (created.emailedFrom)
+    return (
+      <p className="flex gap-2 rounded-lg bg-emerald-50 p-3 text-emerald-900">
+        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+        <span>
+          Emailed to {to} from {created.emailedFrom}. If they can't find it, ask them to check their spam folder.
+        </span>
+      </p>
+    );
+  return (
+    <p className="flex gap-2 rounded-lg bg-amber-50 p-3 text-amber-900">
+      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+      <span className="min-w-0 break-words">
+        {created.emailProblem === 'NO_MAILBOX' ? (
+          <>
+            Not emailed: you have no mailbox connected. Copy the link and send it to {to} yourself, or connect one in{' '}
+            <Link to="/email/setup" onClick={onLeave} className="font-medium underline">
+              Email setup
+            </Link>{' '}
+            to have invites sent for you.
+          </>
+        ) : created.emailProblem === 'LOCAL_ONLY' ? (
+          <>Not emailed: this CRM runs on your computer, so the link only opens here. Invite {to} from your live site instead.</>
+        ) : (
+          <>
+            The email could not be sent{created.emailError && ` (${created.emailError})`}. Copy the link and send it to {to} yourself.
+          </>
+        )}
+      </span>
+    </p>
   );
 }
 
@@ -212,7 +249,7 @@ function InviteModal({ open, onClose }: { open: boolean; onClose: () => void }) 
     <Modal
       open={open}
       onClose={close}
-      title={created ? 'Send this invite link' : 'Invite a teammate'}
+      title={!created ? 'Invite a teammate' : created.emailedFrom ? 'Invitation sent' : 'Send this invite link'}
       footer={
         created ? (
           <button className="btn-primary" onClick={close}>
@@ -224,7 +261,7 @@ function InviteModal({ open, onClose }: { open: boolean; onClose: () => void }) 
               Cancel
             </button>
             <button type="submit" form="invite-form" className="btn-primary" disabled={isLoading || !email}>
-              {isLoading && <Spinner />} Create invite link
+              {isLoading && <Spinner />} Send invite
             </button>
           </>
         )
@@ -232,9 +269,9 @@ function InviteModal({ open, onClose }: { open: boolean; onClose: () => void }) 
     >
       {created ? (
         <div className="space-y-3 text-sm">
+          <InviteDelivery created={created} onLeave={close} />
           <p className="text-slate-600">
-            Send this link to <span className="font-medium text-slate-900">{created.email}</span> by email or chat. They open it,
-            choose a password, and join as {roleLabels[created.role].toLowerCase()}. It works once and expires on{' '}
+            They open the link, choose a password, and join as {roleLabels[created.role].toLowerCase()}. It works once and expires on{' '}
             {formatDate(created.expiresAt, false)}.
           </p>
           <div className="flex items-center gap-2 rounded-lg bg-slate-50 p-2 ring-1 ring-slate-200">
@@ -244,7 +281,7 @@ function InviteModal({ open, onClose }: { open: boolean; onClose: () => void }) 
               {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />} {copied ? 'Copied' : 'Copy'}
             </button>
           </div>
-          <p className="text-xs text-slate-500">For security this link is shown only now.</p>
+          <p className="text-xs text-slate-500">For security this link is shown only now.{created.emailedFrom && ' You can also send it by chat if the email does not arrive.'}</p>
         </div>
       ) : (
         <form id="invite-form" onSubmit={submit} className="space-y-4">

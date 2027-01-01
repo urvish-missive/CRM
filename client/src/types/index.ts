@@ -86,6 +86,10 @@ export interface CreatedInvite {
   role: Role;
   expiresAt: string;
   link: string;
+  /** The mailbox the invite went out from, or null when it was not emailed. */
+  emailedFrom: string | null;
+  emailProblem: 'NO_MAILBOX' | 'LOCAL_ONLY' | 'FAILED' | null;
+  emailError: string | null;
 }
 
 export interface InviteInfo {

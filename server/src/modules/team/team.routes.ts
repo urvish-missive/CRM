@@ -7,6 +7,7 @@ import { idParam, parse } from '../../lib/validate.js';
 import { AppError, conflict, notFound } from '../../lib/errors.js';
 import { forbidden, requireRole } from '../../lib/access.js';
 import { currentUser } from '../../middleware/auth.js';
+import { emailInvite } from './invite-email.js';
 import { hashToken, newInviteToken } from './invites.js';
 
 const router = Router();
@@ -38,8 +39,8 @@ const inviteBody = z.object({
 });
 
 /**
- * Creates an invite and returns its link once. The app doesn't send email, so the admin
- * copies the link and sends it to the teammate themselves.
+ * Creates an invite and emails its link from the admin's mailbox. The link is also returned, once,
+ * so the admin can send it themselves when there is no mailbox or the email fails.
  */
 router.post('/invites', requireRole('ADMIN'), async (req, res) => {
   const me = currentUser(req);
@@ -61,12 +62,15 @@ router.post('/invites', requireRole('ADMIN'), async (req, res) => {
       expiresAt: new Date(Date.now() + env.INVITE_TTL_DAYS * 24 * 60 * 60 * 1000),
     },
   });
+  const link = `${env.CLIENT_URL}/invite/${token}`;
+  const delivery = await emailInvite(me, invite, link);
   res.status(201).json({
     id: invite.id,
     email: invite.email,
     role: invite.role,
     expiresAt: invite.expiresAt,
-    link: `${env.CLIENT_URL}/invite/${token}`,
+    link,
+    ...delivery,
   });
 });
 

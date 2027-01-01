@@ -18,7 +18,7 @@ an AI message writer.
 ## Features
 
 - **Workspace and roles.** Signing up creates a workspace for your company and makes you its **Admin**. Admins invite
-  teammates from **Team**: the app creates a one-time invite link (valid 7 days) for you to send them.
+  teammates from **Team**: the app emails a one-time invite link (valid 7 days) from your connected mailbox, and shows it to copy.
   - **Admin**: everything, plus team, pipeline and workspace settings.
   - **Manager**: sees and edits every record.
   - **Sales rep**: sees every record, and edits the ones they own (or that nobody owns). Reps can only assign records to themselves.
