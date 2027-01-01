@@ -19,6 +19,12 @@ if ((!rawDbUrl || rawDbUrl.includes('${')) && process.env.DB_HOST?.trim() && pro
   process.env.DATABASE_URL = `mysql://${user}:${pass}@${host}:${port}/${db}${query}`;
 }
 
+// Without a limit Prisma opens up to two connections per processor core, which uses up a shared host's allowance.
+const dbUrl = process.env.DATABASE_URL?.trim();
+if (dbUrl && !/[?&]connection_limit=/.test(dbUrl)) {
+  process.env.DATABASE_URL = `${dbUrl}${dbUrl.includes('?') ? '&' : '?'}connection_limit=5${/[?&]pool_timeout=/.test(dbUrl) ? '' : '&pool_timeout=30'}`;
+}
+
 function validateMysqlUrl(val: string, ctx: z.RefinementCtx) {
   if (val.includes('${')) {
     ctx.addIssue({

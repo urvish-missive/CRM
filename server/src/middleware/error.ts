@@ -32,6 +32,19 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
     return;
   }
 
+  // No connection to the database: it is down, or the host's allowance of connections is used up.
+  if (err instanceof Prisma.PrismaClientInitializationError || (err instanceof Prisma.PrismaClientKnownRequestError && ['P1001', 'P1002', 'P1017', 'P2024'].includes(err.code))) {
+    const usedUp = /max_connections_per_hour|max_user_connections|Too many connections/i.test(err.message);
+    logger.error({ err, path: req.path }, usedUp ? 'The database host allows no more connections for now' : 'Cannot reach the database');
+    res.status(503).json({
+      error: {
+        code: 'DATABASE_UNAVAILABLE',
+        message: usedUp ? 'The database has reached its connection limit. It works again by itself within the hour.' : 'Cannot reach the database right now. Try again in a minute.',
+      },
+    });
+    return;
+  }
+
   if (err instanceof multer.MulterError) {
     res.status(400).json({ error: { code: 'UPLOAD_ERROR', message: err.message } });
     return;

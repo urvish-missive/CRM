@@ -1,5 +1,6 @@
 import { env, isProd } from './config/env.js';
 import { createApp } from './app.js';
+import { keepDatabaseConnected } from './lib/keep-alive.js';
 import { logger } from './lib/logger.js';
 import { migrateDatabase } from './lib/migrate.js';
 import { prisma } from './lib/prisma.js';
@@ -9,6 +10,7 @@ import { startReplyReader } from './services/reply-reader.js';
 const app = createApp();
 let stopWorker = () => {};
 let stopReplyReader = () => {};
+let stopKeepAlive = () => {};
 const server = app.listen(env.PORT, () => {
   logger.info(`API listening on http://localhost:${env.PORT}`);
 });
@@ -20,6 +22,7 @@ async function shutdown(signal: string) {
   logger.info({ signal }, 'Shutting down');
   stopWorker();
   stopReplyReader();
+  stopKeepAlive();
   server.close();
   try {
     await prisma.$disconnect();
@@ -37,6 +40,7 @@ process.on('unhandledRejection', (err) => logger.error({ err }, 'Unhandled rejec
 // No top-level await here: hosts that load this file with require() can't handle it.
 void (isProd ? migrateDatabase() : Promise.resolve(true)).then(() => {
   if (shuttingDown) return;
+  stopKeepAlive = keepDatabaseConnected();
   stopWorker = startOutreachWorker();
   stopReplyReader = startReplyReader();
 });

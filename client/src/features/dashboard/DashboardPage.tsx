@@ -53,7 +53,8 @@ export default function DashboardPage() {
   };
 
   if (isLoading) return <PageLoader />;
-  if (error || !data) return <p className="card p-6 text-sm text-red-600">{getErrorMessage(error)}</p>;
+  // A refresh that fails leaves the numbers on screen; the next one is a minute away
+  if (!data) return <p className="card p-6 text-sm text-red-600">{getErrorMessage(error)}</p>;
 
   const { clients, email, linkedin } = data;
   const when = period === 'custom' ? rangeLabel(range) : `this ${period}`;
