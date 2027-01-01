@@ -122,6 +122,8 @@ built web app and runs the campaign sender. Run a single instance of the app.
 
 ## Email replies and notifications
 
+Every campaign email is also a note on the contact (campaign, step, mailbox, text), and so is one that could not be sent.
+
 Every two minutes the server reads the inbox of each connected mailbox (IMAP, read-only, `services/reply-reader.ts`) with the
 same login as for sending. Emails from contacts become a note on the contact, stop their campaigns, run *They reply* rules and
 notify the owner (the bell; pop-ups while the CRM is open). Out-of-office replies are only noted; bounces and mail from other people are

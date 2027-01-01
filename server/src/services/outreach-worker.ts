@@ -128,6 +128,30 @@ async function personalised(e: Loaded, step: CampaignStep) {
   }
 }
 
+/** Write the campaign email on the contact's timeline: what went out, or why it didn't. */
+async function noteCampaignEmail(e: Loaded, email: { subject: string; body: string; files: string[]; error?: string }) {
+  const { campaign, contact } = e;
+  const details = [
+    `Campaign: ${campaign.name} (email ${campaign.steps.slice(0, e.stepIndex + 1).filter((s) => s.channel === 'EMAIL').length} of ${campaign.steps.filter((s) => s.channel === 'EMAIL').length})`,
+    `From: ${campaign.sender?.fromEmail ?? ''}`,
+    `To: ${contact.email ?? ''}`,
+    email.files.length > 0 && `Attachments: ${email.files.join(', ')}`,
+    email.error && `Problem: ${email.error}`,
+  ].filter(Boolean);
+  await prisma.activity.create({
+    data: {
+      workspaceId: campaign.workspaceId,
+      authorId: campaign.ownerId,
+      // An email that never arrived is not a touch, so it doesn't count as one in the lead score
+      type: email.error ? 'NOTE' : 'EMAIL',
+      subject: `${email.error ? 'Campaign email not sent' : 'Campaign email sent'}: ${email.subject}`.slice(0, 200),
+      body: `${details.join('\n')}\n\n${email.body}`,
+      contactId: e.contactId,
+      completedAt: new Date(),
+    },
+  });
+}
+
 async function runStep(e: Loaded) {
   const step = e.campaign.steps[e.stepIndex];
   if (!step) {
@@ -211,8 +235,10 @@ async function runStep(e: Loaded) {
       status: 'SENT',
     },
   });
+  let fileNames: string[] = [];
   try {
     const { files, inlineCids } = await loadForSending(readStepAttachments(step.attachments));
+    fileNames = files.map((f) => String(f.filename ?? 'file'));
     const email = buildEmail(msg.body, record.id, inlineCids);
     await sendEmail(sender, { recordId: record.id, to: e.contact.email, subject: record.subject, ...email, attachments: files });
   } catch (err) {
@@ -221,19 +247,10 @@ async function runStep(e: Loaded) {
       where: { id: e.id },
       data: { status: 'FAILED', nextRunAt: null, lockedUntil: null, lastError: `Sending failed: ${shortError(err)}` },
     });
+    await noteCampaignEmail(e, { subject: record.subject, body: msg.body, files: fileNames, error: shortError(err) });
     return;
   }
-  await prisma.activity.create({
-    data: {
-      workspaceId: e.campaign.workspaceId,
-      authorId: e.campaign.ownerId,
-      type: 'EMAIL',
-      subject: record.subject.slice(0, 200),
-      body: `${msg.body}\n\n(Sent by campaign "${e.campaign.name}")`,
-      contactId: e.contactId,
-      completedAt: new Date(),
-    },
-  });
+  await noteCampaignEmail(e, { subject: record.subject, body: msg.body, files: fileNames });
   void leadEvent('OUTREACH_SENT', e.campaign.workspaceId, e.contactId);
   await advance(e, msg.note);
 }

@@ -212,7 +212,16 @@ async function saveOne(client: ImapFlow, mailbox: Mailbox, mail: Incoming): Prom
 
   const contact = await prisma.contact.findUnique({ where: { id: mail.contactId }, select: { firstName: true, lastName: true, email: true, ownerId: true } });
   if (!contact) return false;
+  // Which campaign they answered, or was still emailing them
+  const campaigns =
+    mail.kind === 'auto'
+      ? []
+      : await prisma.campaign.findMany({
+          where: mail.campaignIds.length ? { id: { in: mail.campaignIds } } : { enrollments: { some: { contactId: mail.contactId, status: 'ACTIVE' } } },
+          select: { name: true },
+        });
   const body = [
+    campaigns.length > 0 && `Campaign: ${campaigns.map((c) => c.name).join(', ')} (no more emails from it)`,
     mail.subject && `Subject: ${mail.subject}`,
     contact.email?.toLowerCase() !== mail.from && `Sent from: ${mail.from}`,
     text || '(No text. Open your mailbox to see this email.)',
