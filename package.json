@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "concurrently -k -n api,web -c cyan,magenta \"npm run dev -w server\" \"npm run dev -w client\"",
     "build": "npm run db:generate -w server && npm run build -w server && npm run build -w client",
+    "postinstall": "node scripts/postinstall.mjs",
     "start": "node server/dist/index.js",
     "typecheck": "npm run typecheck -w server && npm run typecheck -w client",
     "db:migrate": "npm run db:migrate -w server",
