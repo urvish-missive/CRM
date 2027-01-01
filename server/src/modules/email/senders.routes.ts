@@ -5,8 +5,8 @@ import { prisma } from '../../lib/prisma.js';
 import { idParam, optionalText, parse } from '../../lib/validate.js';
 import { AppError, notFound } from '../../lib/errors.js';
 import { encrypt } from '../../lib/crypto.js';
-import { assertCanEdit, resolveOwner, userSummary } from '../../lib/access.js';
-import { currentUser } from '../../middleware/auth.js';
+import { forbidden, resolveOwner, userSummary, visibleMailboxes } from '../../lib/access.js';
+import { currentUser, type AuthUser } from '../../middleware/auth.js';
 import { createTransport, sendEmail } from '../../services/mailer.js';
 import { buildEmail } from '../../services/render.js';
 import { checkMailbox, inboxStatus, usualImapHost } from '../../services/reply-reader.js';
@@ -47,15 +47,23 @@ async function sentTodayBySender(ids: string[]) {
   return new Map(rows.map((r) => [r.senderId!, r._count]));
 }
 
-async function load(workspaceId: string, id: string) {
-  const sender = await prisma.senderAccount.findFirst({ where: { id, workspaceId }, include });
+/** A mailbox this person may see and change. Someone else's looks like it doesn't exist. */
+async function load(me: AuthUser, id: string) {
+  const sender = await prisma.senderAccount.findFirst({ where: { AND: [{ id }, visibleMailboxes(me)] }, include });
   if (!sender) throw notFound('Sending account');
   return sender;
 }
 
+/** Only admins can connect a mailbox for someone else, share it, or hand it over. */
+async function mailboxOwner(me: AuthUser, requested: string | null | undefined, current: string | null) {
+  if (requested === undefined || requested === current) return current;
+  if (me.role !== 'ADMIN') throw forbidden('Only an admin can change who a mailbox belongs to');
+  return (await resolveOwner(me, requested)) ?? null;
+}
+
 router.get('/', async (req, res) => {
   const me = currentUser(req);
-  const rows = await prisma.senderAccount.findMany({ where: { workspaceId: me.workspaceId }, include, orderBy: { createdAt: 'asc' } });
+  const rows = await prisma.senderAccount.findMany({ where: visibleMailboxes(me), include, orderBy: { createdAt: 'asc' } });
   const counts = await sentTodayBySender(rows.map((r) => r.id));
   res.json(rows.map((r) => serialize(r, counts.get(r.id))));
 });
@@ -63,7 +71,7 @@ router.get('/', async (req, res) => {
 router.post('/', async (req, res) => {
   const me = currentUser(req);
   const { password, ownerId, ...body } = parse(senderBody, req.body);
-  const owner = (await resolveOwner(me, ownerId === undefined ? me.id : ownerId)) ?? null;
+  const owner = await mailboxOwner(me, ownerId, me.id);
   const sender = await prisma.senderAccount.create({
     data: { ...body, workspaceId: me.workspaceId, ownerId: owner, passwordEnc: password ? encrypt(password) : null },
     include,
@@ -74,14 +82,13 @@ router.post('/', async (req, res) => {
 router.patch('/:id', async (req, res) => {
   const me = currentUser(req);
   const { id } = parse(idParam, req.params);
-  const existing = await load(me.workspaceId, id);
-  assertCanEdit(me, existing.ownerId, 'sending account');
+  const existing = await load(me, id);
   const { password, ownerId, ...body } = parse(senderBody.partial(), req.body);
   const sender = await prisma.senderAccount.update({
     where: { id },
     data: {
       ...body,
-      ...(ownerId !== undefined && { ownerId: await resolveOwner(me, ownerId) }),
+      ...(ownerId !== undefined && { ownerId: await mailboxOwner(me, ownerId, existing.ownerId) }),
       ...(password !== undefined && { passwordEnc: password ? encrypt(password) : null }),
       // New settings need a new test.
       ...((body.host || body.port || body.username || password !== undefined) && { lastTestedAt: null, lastError: null }),
@@ -94,8 +101,7 @@ router.patch('/:id', async (req, res) => {
 router.delete('/:id', async (req, res) => {
   const me = currentUser(req);
   const { id } = parse(idParam, req.params);
-  const existing = await load(me.workspaceId, id);
-  assertCanEdit(me, existing.ownerId, 'sending account');
+  await load(me, id);
   const running = await prisma.campaign.count({ where: { senderId: id, status: 'ACTIVE' } });
   if (running) throw new AppError(422, 'A running campaign sends from this account. Pause it or pick another account first.', 'IN_USE');
   await prisma.senderAccount.delete({ where: { id } });
@@ -107,7 +113,7 @@ router.post('/:id/test', async (req, res) => {
   const me = currentUser(req);
   const { id } = parse(idParam, req.params);
   const { to } = parse(z.object({ to: z.string().trim().email().optional() }), req.body ?? {});
-  const sender = await load(me.workspaceId, id);
+  const sender = await load(me, id);
   try {
     const transport = createTransport(sender);
     await transport.verify();
@@ -132,11 +138,11 @@ router.post('/:id/test', async (req, res) => {
   res.json(serialize(updated));
 });
 
-/** Reading replies: how it stands for every mailbox. `null` until the database has the tables for it. */
+/** Reading replies: how it stands for every mailbox this person can see. `null` until the database has the tables for it. */
 router.get('/replies', async (req, res) => {
   const me = currentUser(req);
   try {
-    const rows = await prisma.senderAccount.findMany({ where: { workspaceId: me.workspaceId }, include: { inbox: true } });
+    const rows = await prisma.senderAccount.findMany({ where: visibleMailboxes(me), include: { inbox: true } });
     res.json(Object.fromEntries(rows.map((r) => [r.id, inboxStatus(r)])));
   } catch (err) {
     if (!tablesMissing(err)) throw err;
@@ -147,8 +153,7 @@ router.get('/replies', async (req, res) => {
 router.put('/:id/replies', async (req, res) => {
   const me = currentUser(req);
   const { id } = parse(idParam, req.params);
-  const sender = await load(me.workspaceId, id);
-  assertCanEdit(me, sender.ownerId, 'sending account');
+  const sender = await load(me, id);
   const { enabled, host, port } = parse(
     z.object({ enabled: z.boolean(), host: z.string().trim().min(1, 'Enter the incoming mail server').max(191), port: z.coerce.number().int().min(1).max(65535) }),
     req.body,
@@ -168,8 +173,7 @@ router.put('/:id/replies', async (req, res) => {
 router.post('/:id/replies/check', async (req, res) => {
   const me = currentUser(req);
   const { id } = parse(idParam, req.params);
-  const sender = await load(me.workspaceId, id);
-  assertCanEdit(me, sender.ownerId, 'sending account');
+  await load(me, id);
   try {
     res.json({ saved: await checkMailbox(id) });
   } catch (err) {

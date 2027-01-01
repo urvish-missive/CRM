@@ -18,6 +18,7 @@ import {
   useUpdateContactMutation,
   type ContactSort,
 } from './contactsApi';
+import { OwnerFilter } from '@/components/pickers';
 import { AddToCampaignModal } from '@/features/email/AddToCampaignModal';
 import { ContactFormModal } from './ContactFormModal';
 import { WhatsAppLink } from './WhatsAppLink';
@@ -26,11 +27,12 @@ import { SortHeader, type SortDir } from '@/components/ui/SortHeader';
 import { confirmDialog } from '@/components/ui/ConfirmDialog';
 
 export default function ContactsPage() {
-  const { canEdit, editAll } = usePermissions();
+  const { canEdit, editAll, isAdmin } = usePermissions();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = usePageSize();
   const [search, setSearch] = useState('');
   const [source, setSource] = useState('');
+  const [ownerId, setOwnerId] = useState('');
   const [country, setCountry] = useState('');
   const [sort, setSort] = useState<{ by: ContactSort; dir: SortDir }>({ by: 'added', dir: 'desc' });
   const changeSort = (next: typeof sort) => {
@@ -71,6 +73,7 @@ export default function ContactsPage() {
     lifecycle,
     source,
     country,
+    ownerId,
     sort: sort.by,
     dir: sort.dir,
   });
@@ -79,7 +82,7 @@ export default function ContactsPage() {
   useEffect(() => {
     setPage(1);
     setSelected(new Set());
-  }, [debouncedSearch, lifecycle, source, country]);
+  }, [debouncedSearch, lifecycle, source, country, ownerId]);
 
   const rows = useMemo(() => data?.data ?? [], [data]);
   const selectable = rows.filter((r) => canEdit(r.ownerId));
@@ -126,7 +129,7 @@ export default function ContactsPage() {
   const runBulk = async (action: BulkContactAction, message: string) => {
     try {
       const { affected, skipped } = await bulk(action).unwrap();
-      toast.success(`${message} ${affected} contact(s)${skipped ? ` · ${skipped} skipped (owned by others)` : ''}`);
+      toast.success(`${message} ${affected} contact(s)${skipped ? ` · ${skipped} skipped (not yours)` : ''}`);
       setSelected(new Set());
     } catch (err) {
       toast.error(getErrorMessage(err));
@@ -205,6 +208,7 @@ export default function ContactsPage() {
               </option>
             ))}
           </select>
+          <OwnerFilter value={ownerId} onChange={setOwnerId} />
           {ids.length > 0 && (
             <select className="input w-auto" value="" disabled={bulkBusy} onChange={(e) => void onBulk(e.target.value)} aria-label="Bulk actions">
               <option value="">{ids.length} selected…</option>
@@ -227,7 +231,7 @@ export default function ContactsPage() {
                         {m.name}
                       </option>
                     ))}
-                  <option value="owner:none">Unassigned</option>
+                  {isAdmin && <option value="owner:none">Unassigned</option>}
                 </optgroup>
               )}
               <option value="delete">Delete</option>
@@ -242,7 +246,7 @@ export default function ContactsPage() {
         ) : !rows.length ? (
           <EmptyState
             icon={Users}
-            title={debouncedSearch || lifecycle || source || country ? 'No matching contacts' : 'No contacts yet'}
+            title={debouncedSearch || lifecycle || source || country || ownerId ? 'No matching contacts' : 'No contacts yet'}
             description="Add contacts one by one, or import a CSV from your spreadsheet or old CRM."
             action={
               <button className="btn-primary" onClick={() => setFormOpen(true)}>

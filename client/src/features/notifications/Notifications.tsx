@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, BellRing, CheckCheck, X } from 'lucide-react';
+import { Bell, BellRing, Check, CheckCheck, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '@/app/api';
 import { useAppDispatch } from '@/app/hooks';
-import { cn, timeAgo } from '@/lib/utils';
+import { cn, formatNumber, getErrorMessage, timeAgo } from '@/lib/utils';
 import type { AppNotification } from '@/types';
-import { useGetNotificationsQuery, useMarkNotificationsReadMutation } from './notificationsApi';
+import { useDeleteNotificationMutation, useGetNotificationsQuery, useMarkNotificationsReadMutation } from './notificationsApi';
 
 const canAlert = typeof window !== 'undefined' && 'Notification' in window;
 
@@ -40,8 +40,10 @@ export function NotificationCenter({ open, onClose }: { open: boolean; onClose: 
   const navigate = useNavigate();
   const { data } = useGetNotificationsQuery(undefined, { pollingInterval: 30_000 });
   const [markRead] = useMarkNotificationsReadMutation();
+  const [remove] = useDeleteNotificationMutation();
   const [permission, setPermission] = useState(canAlert ? Notification.permission : 'denied');
   const seen = useRef<Set<string> | null>(null);
+  const newest = useRef('');
   const panel = useRef<HTMLDivElement>(null);
 
   const show = (n: AppNotification) => {
@@ -49,6 +51,7 @@ export function NotificationCenter({ open, onClose }: { open: boolean; onClose: 
     if (!n.readAt) void markRead({ id: n.id });
     if (n.contactId) navigate(`/contacts/${n.contactId}`);
   };
+  const run = (p: Promise<unknown>) => void p.catch((err) => toast.error(getErrorMessage(err)));
   const showRef = useRef(show);
   showRef.current = show;
 
@@ -56,9 +59,12 @@ export function NotificationCenter({ open, onClose }: { open: boolean; onClose: 
     if (!data) return;
     const known = seen.current;
     seen.current = new Set(data.items.map((n) => n.id));
+    const since = newest.current;
+    newest.current = data.items.reduce((max, n) => (n.createdAt > max ? n.createdAt : max), since);
     if (!known) return; // first load: the bell shows what was there already
-    const fresh = data.items.filter((n) => !known.has(n.id) && !n.readAt);
+    const fresh = data.items.filter((n) => !known.has(n.id) && !n.readAt && n.createdAt >= since);
     if (!fresh.length) return;
+    // (an older one that moves up the list after a deletion is not new)
     // The reply is a new note and may have changed the stage and campaigns.
     dispatch(api.util.invalidateTags(['Activity', 'Contact', 'Campaign', 'Dashboard']));
     for (const n of fresh.slice(0, 3)) {
@@ -100,10 +106,18 @@ export function NotificationCenter({ open, onClose }: { open: boolean; onClose: 
       className="fixed inset-x-3 top-16 z-50 flex max-h-[70vh] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl sm:left-auto sm:w-96 lg:left-[15.5rem] lg:right-auto lg:top-3"
     >
       <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
-        <h2 className="text-sm font-semibold text-slate-900">Notifications</h2>
+        <div>
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+            Notifications
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600" title="Total notifications">
+              {formatNumber(data?.total ?? 0)}
+            </span>
+          </h2>
+          {!!data?.total && <p className="mt-0.5 text-xs text-slate-500">{data.unread ? `${formatNumber(data.unread)} unread` : 'All read'}</p>}
+        </div>
         <div className="flex items-center gap-1">
           {!!data?.unread && (
-            <button className="btn-ghost btn-sm" onClick={() => void markRead({})}>
+            <button className="btn-ghost btn-sm" onClick={() => run(markRead({}).unwrap())}>
               <CheckCheck className="h-4 w-4" /> Mark all read
             </button>
           )}
@@ -115,8 +129,8 @@ export function NotificationCenter({ open, onClose }: { open: boolean; onClose: 
       {items.length ? (
         <ul className="min-h-0 flex-1 divide-y divide-slate-100 overflow-y-auto">
           {items.map((n) => (
-            <li key={n.id}>
-              <button type="button" onClick={() => show(n)} className={cn('flex w-full gap-3 px-4 py-3 text-left hover:bg-slate-50', !n.readAt && 'bg-brand-50/50')}>
+            <li key={n.id} className={cn('flex items-start hover:bg-slate-50', !n.readAt && 'bg-brand-50/50')}>
+              <button type="button" onClick={() => show(n)} className="flex min-w-0 flex-1 gap-3 py-3 pl-4 pr-1 text-left">
                 <span className={cn('mt-1.5 h-2 w-2 shrink-0 rounded-full', n.readAt ? 'bg-transparent' : 'bg-brand-600')} aria-hidden />
                 <span className="min-w-0 flex-1">
                   <span className={cn('block text-sm text-slate-900', !n.readAt && 'font-semibold')}>{n.title}</span>
@@ -127,8 +141,31 @@ export function NotificationCenter({ open, onClose }: { open: boolean; onClose: 
                   </span>
                 </span>
               </button>
+              <div className="flex shrink-0 gap-0.5 py-2 pr-2">
+                {!n.readAt && (
+                  <button
+                    type="button"
+                    className="btn-ghost btn-sm"
+                    onClick={() => run(markRead({ id: n.id }).unwrap())}
+                    aria-label={`Mark "${n.title}" as read`}
+                    title="Mark as read"
+                  >
+                    <Check className="h-4 w-4" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm text-red-600 hover:bg-red-50"
+                  onClick={() => run(remove(n.id).unwrap())}
+                  aria-label={`Delete "${n.title}"`}
+                  title="Delete"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
             </li>
           ))}
+          {data!.total > items.length && <li className="px-4 py-3 text-center text-xs text-slate-500">Showing the latest {items.length} of {formatNumber(data!.total)}</li>}
         </ul>
       ) : (
         <p className="px-4 py-8 text-center text-sm text-slate-500">Nothing yet. You are told here when a contact replies to an email.</p>

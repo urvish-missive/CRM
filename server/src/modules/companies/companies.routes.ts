@@ -4,8 +4,8 @@ import { z } from 'zod';
 import { prisma } from '../../lib/prisma.js';
 import { idParam, optionalId, optionalText, pageMeta, paginate, paginationQuery, parse } from '../../lib/validate.js';
 import { notFound } from '../../lib/errors.js';
-import { assertCanEdit, resolveOwner, userSummary } from '../../lib/access.js';
-import { currentUser } from '../../middleware/auth.js';
+import { assertCanEdit, ownRecords, resolveOwner, userSummary, visibleCompanies } from '../../lib/access.js';
+import { currentUser, type AuthUser } from '../../middleware/auth.js';
 
 const router = Router();
 
@@ -26,12 +26,14 @@ const listQuery = paginationQuery.extend({
   sort: z.enum(['name', 'createdAt']).default('name'),
 });
 
-const companyInclude = {
-  owner: userSummary,
-  _count: { select: { contacts: true, deals: true } },
-} satisfies Prisma.CompanyInclude;
+/** Counts only the contacts and deals this person can open. */
+const companyInclude = (me: AuthUser) =>
+  ({
+    owner: userSummary,
+    _count: { select: { contacts: { where: ownRecords(me) }, deals: { where: ownRecords(me) } } },
+  }) satisfies Prisma.CompanyInclude;
 
-type CompanyRow = Prisma.CompanyGetPayload<{ include: typeof companyInclude }>;
+type CompanyRow = Prisma.CompanyGetPayload<{ include: ReturnType<typeof companyInclude> }>;
 
 const serialize = ({ _count, ...c }: CompanyRow, openValue = 0) => ({
   ...c,
@@ -41,11 +43,11 @@ const serialize = ({ _count, ...c }: CompanyRow, openValue = 0) => ({
 });
 
 /** Sum of open deal values per company, for the list and detail views. */
-async function openValues(ids: string[]) {
+async function openValues(me: AuthUser, ids: string[]) {
   if (!ids.length) return new Map<string, number>();
   const rows = await prisma.deal.groupBy({
     by: ['companyId'],
-    where: { companyId: { in: ids }, stage: { kind: 'OPEN' } },
+    where: { ...ownRecords(me), companyId: { in: ids }, stage: { kind: 'OPEN' } },
     _sum: { value: true },
   });
   return new Map(rows.map((r) => [r.companyId!, Number(r._sum.value ?? 0)]));
@@ -55,7 +57,7 @@ router.get('/', async (req, res) => {
   const me = currentUser(req);
   const q = parse(listQuery, req.query);
   const where: Prisma.CompanyWhereInput = {
-    workspaceId: me.workspaceId,
+    AND: visibleCompanies(me),
     ...(q.ownerId && { ownerId: q.ownerId === 'none' ? null : q.ownerId }),
     ...(q.search && {
       OR: [{ name: { contains: q.search } }, { domain: { contains: q.search } }, { industry: { contains: q.search } }],
@@ -65,12 +67,12 @@ router.get('/', async (req, res) => {
     prisma.company.count({ where }),
     prisma.company.findMany({
       where,
-      include: companyInclude,
+      include: companyInclude(me),
       orderBy: q.sort === 'name' ? { name: 'asc' } : { createdAt: 'desc' },
       ...paginate(q.page, q.pageSize),
     }),
   ]);
-  const values = await openValues(rows.map((r) => r.id));
+  const values = await openValues(me, rows.map((r) => r.id));
   res.json({ data: rows.map((r) => serialize(r, values.get(r.id))), meta: pageMeta(q.page, q.pageSize, total) });
 });
 
@@ -79,7 +81,7 @@ router.get('/options', async (req, res) => {
   const me = currentUser(req);
   const { search } = parse(z.object({ search: z.string().trim().max(100).optional() }), req.query);
   const rows = await prisma.company.findMany({
-    where: { workspaceId: me.workspaceId, ...(search && { name: { contains: search } }) },
+    where: { AND: visibleCompanies(me), ...(search && { name: { contains: search } }) },
     orderBy: { name: 'asc' },
     take: 20,
     select: { id: true, name: true },
@@ -87,8 +89,8 @@ router.get('/options', async (req, res) => {
   res.json(rows);
 });
 
-async function getCompany(workspaceId: string, id: string) {
-  const company = await prisma.company.findFirst({ where: { id, workspaceId }, include: companyInclude });
+async function getCompany(me: AuthUser, id: string) {
+  const company = await prisma.company.findFirst({ where: { id, AND: visibleCompanies(me) }, include: companyInclude(me) });
   if (!company) throw notFound('Company');
   return company;
 }
@@ -96,8 +98,8 @@ async function getCompany(workspaceId: string, id: string) {
 router.get('/:id', async (req, res) => {
   const me = currentUser(req);
   const { id } = parse(idParam, req.params);
-  const company = await getCompany(me.workspaceId, id);
-  const values = await openValues([id]);
+  const company = await getCompany(me, id);
+  const values = await openValues(me, [id]);
   res.json(serialize(company, values.get(id)));
 });
 
@@ -107,7 +109,7 @@ router.post('/', async (req, res) => {
   const ownerId = (await resolveOwner(me, body.ownerId)) ?? me.id;
   const company = await prisma.company.create({
     data: { ...body, ownerId, workspaceId: me.workspaceId },
-    include: companyInclude,
+    include: companyInclude(me),
   });
   res.status(201).json(serialize(company));
 });
@@ -116,11 +118,12 @@ router.patch('/:id', async (req, res) => {
   const me = currentUser(req);
   const { id } = parse(idParam, req.params);
   const body = parse(companyBody.partial(), req.body);
-  const current = await getCompany(me.workspaceId, id);
-  assertCanEdit(me, current.ownerId, 'company');
+  const current = await getCompany(me, id);
+  // Nobody's company that one of your contacts works at (e.g. from the website form) is yours to complete.
+  if (current.ownerId) assertCanEdit(me, current.ownerId, 'company');
   const ownerId = await resolveOwner(me, body.ownerId);
-  const company = await prisma.company.update({ where: { id }, data: { ...body, ownerId }, include: companyInclude });
-  const values = await openValues([id]);
+  const company = await prisma.company.update({ where: { id }, data: { ...body, ownerId }, include: companyInclude(me) });
+  const values = await openValues(me, [id]);
   res.json(serialize(company, values.get(id)));
 });
 
@@ -128,7 +131,7 @@ router.patch('/:id', async (req, res) => {
 router.delete('/:id', async (req, res) => {
   const me = currentUser(req);
   const { id } = parse(idParam, req.params);
-  const current = await getCompany(me.workspaceId, id);
+  const current = await getCompany(me, id);
   assertCanEdit(me, current.ownerId, 'company');
   await prisma.company.delete({ where: { id } });
   res.status(204).end();

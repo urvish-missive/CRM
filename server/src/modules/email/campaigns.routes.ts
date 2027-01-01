@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { prisma } from '../../lib/prisma.js';
 import { idParam, optionalId, optionalText, pageMeta, paginate, parse } from '../../lib/validate.js';
 import { AppError, notFound } from '../../lib/errors.js';
-import { assertCanEdit, canEditAll, canEditOwned, forbidden, userSummary } from '../../lib/access.js';
+import { assertCanEdit, canUseMailbox, forbidden, ownRecords, userSummary } from '../../lib/access.js';
 import { currentUser, type AuthUser } from '../../middleware/auth.js';
 import { mergeFields } from '../../services/render.js';
 import { firstRunAt, isValidTimeZone } from '../../services/schedule.js';
@@ -79,7 +79,7 @@ const include = {
 } satisfies Prisma.CampaignInclude;
 
 async function load(me: AuthUser, id: string) {
-  const c = await prisma.campaign.findFirst({ where: { id, workspaceId: me.workspaceId }, include });
+  const c = await prisma.campaign.findFirst({ where: { id, ...ownRecords(me) }, include });
   if (!c) throw notFound('Campaign');
   return c;
 }
@@ -108,17 +108,24 @@ async function stats(ids: string[]) {
   return map;
 }
 
-/** Reps may only send from their own mailbox or a shared one. */
+/** Nobody but an admin sends from a teammate's mailbox, also not by changing or starting a campaign that uses it. */
+function assertMailbox(me: AuthUser, sender: { ownerId: string | null } | null) {
+  if (sender && !canUseMailbox(me, sender.ownerId)) {
+    throw forbidden("This campaign sends from a teammate's mailbox. Choose your own mailbox first, or ask its owner or an admin.");
+  }
+}
+
+/** The mailbox chosen for a campaign: your own or a shared one, or any for admins. */
 async function checkSender(me: AuthUser, senderId: string | null | undefined) {
   if (!senderId) return;
   const sender = await prisma.senderAccount.findFirst({ where: { id: senderId, workspaceId: me.workspaceId } });
   if (!sender) throw new AppError(422, 'Sending account not found', 'VALIDATION_ERROR');
-  if (!canEditOwned(me, sender.ownerId)) throw forbidden("You can't send from another rep's mailbox");
+  assertMailbox(me, sender);
 }
 
 router.get('/', async (req, res) => {
   const me = currentUser(req);
-  const rows = await prisma.campaign.findMany({ where: { workspaceId: me.workspaceId }, include, orderBy: { createdAt: 'desc' } });
+  const rows = await prisma.campaign.findMany({ where: ownRecords(me), include, orderBy: { createdAt: 'desc' } });
   const s = await stats(rows.map((r) => r.id));
   res.json(rows.map((r) => ({ ...r, stats: s.get(r.id) })));
 });
@@ -136,7 +143,7 @@ router.get('/:id', async (req, res) => {
       include: {
         contact: {
           select: {
-            id: true, firstName: true, lastName: true, email: true, jobTitle: true, linkedinUrl: true, unsubscribedAt: true,
+            id: true, ownerId: true, firstName: true, lastName: true, email: true, jobTitle: true, linkedinUrl: true, unsubscribedAt: true,
             company: { select: { id: true, name: true } },
           },
         },
@@ -185,6 +192,7 @@ router.patch('/:id', async (req, res) => {
   checkWindow(body.sendFrom ?? existing.sendFrom, body.sendTo ?? existing.sendTo);
   await checkAttachments(me.workspaceId, steps);
   if (body.senderId !== undefined) await checkSender(me, body.senderId);
+  else assertMailbox(me, existing.sender);
   if (steps && existing.status === 'ACTIVE') {
     throw new AppError(422, 'Pause the campaign before changing its steps', 'CAMPAIGN_RUNNING');
   }
@@ -228,18 +236,19 @@ const enrollBody = z.object({
     .optional(),
 });
 
-/** Add contacts, by id or by the same filters as the contacts list. Reps can add their own and unowned contacts. */
+/** Add contacts, by id or by the same filters as the contacts list. Everyone but an admin can add only their own. */
 router.post('/:id/contacts', async (req, res) => {
   const me = currentUser(req);
   const { id } = parse(idParam, req.params);
   const campaign = await load(me, id);
   assertCanEdit(me, campaign.ownerId, 'campaign');
+  assertMailbox(me, campaign.sender);
   if (campaign.status === 'COMPLETED') throw new AppError(422, 'This campaign has finished. Create a new one.', 'CAMPAIGN_DONE');
   const { contactIds, filter } = parse(enrollBody, req.body);
   if (!contactIds?.length && !filter) throw new AppError(422, 'Choose contacts to add', 'VALIDATION_ERROR');
 
   const where: Prisma.ContactWhereInput = {
-    workspaceId: me.workspaceId,
+    AND: ownRecords(me),
     ...(contactIds?.length && { id: { in: contactIds } }),
     ...(filter?.lifecycle && { lifecycle: filter.lifecycle }),
     ...(filter?.companyId && { companyId: filter.companyId }),
@@ -255,13 +264,12 @@ router.post('/:id/contacts', async (req, res) => {
       ],
     }),
   };
-  const found = await prisma.contact.findMany({ where, select: { id: true, ownerId: true, doNotContact: true }, take: 5000 });
+  const found = await prisma.contact.findMany({ where, select: { id: true, doNotContact: true }, take: 5000 });
   // People who said no are never added.
   const matched = found.filter((c) => !c.doNotContact);
-  const allowed = matched.filter((c) => canEditAll(me) || !c.ownerId || c.ownerId === me.id);
   const first = campaign.steps[0];
   const result = await prisma.campaignEnrollment.createMany({
-    data: allowed.map((c) => ({
+    data: matched.map((c) => ({
       campaignId: id,
       contactId: c.id,
       nextRunAt: campaign.status === 'ACTIVE' ? firstRunAt(campaign, first?.delayDays ?? 0) : null,
@@ -272,8 +280,8 @@ router.post('/:id/contacts', async (req, res) => {
     matched: found.length,
     doNotContact: found.length - matched.length,
     added: result.count,
-    alreadyIn: allowed.length - result.count,
-    notYours: matched.length - allowed.length,
+    alreadyIn: matched.length - result.count,
+    notYours: contactIds?.length && !filter ? new Set(contactIds).size - found.length : 0,
   });
 });
 
@@ -283,6 +291,7 @@ router.patch('/:id/enrollments/:enrollmentId', async (req, res) => {
   const campaign = await load(me, id);
   assertCanEdit(me, campaign.ownerId, 'campaign');
   const { status } = parse(z.object({ status: z.enum(['ACTIVE', 'REPLIED', 'STOPPED']) }), req.body);
+  if (status === 'ACTIVE') assertMailbox(me, campaign.sender);
   const enrollment = await prisma.campaignEnrollment.findFirst({ where: { id: enrollmentId, campaignId: id } });
   if (!enrollment) throw notFound('Contact in this campaign');
   const done = enrollment.stepIndex >= campaign.steps.length;
@@ -323,6 +332,7 @@ router.post('/:id/start', async (req, res) => {
   const { id } = parse(idParam, req.params);
   const campaign = await load(me, id);
   assertCanEdit(me, campaign.ownerId, 'campaign');
+  assertMailbox(me, campaign.sender);
   if (campaign.status === 'COMPLETED') throw new AppError(422, 'This campaign has finished', 'CAMPAIGN_DONE');
   if (!campaign.steps.length) throw new AppError(422, 'Add at least one step', 'VALIDATION_ERROR');
   if (campaign.steps.some((s) => s.channel === 'EMAIL')) {
@@ -376,7 +386,7 @@ router.post('/:id/preview', async (req, res) => {
   const campaign = await load(me, id);
   const step = body.step ?? campaign.steps[body.stepIndex];
   if (!step) throw notFound('Step');
-  const contact = await prisma.contact.findFirst({ where: { id: body.contactId, workspaceId: me.workspaceId }, include: { company: true } });
+  const contact = await prisma.contact.findFirst({ where: { id: body.contactId, ...ownRecords(me) }, include: { company: true } });
   if (!contact) throw notFound('Contact');
   const senderName = campaign.sender?.fromName ?? campaign.owner?.name ?? me.name;
   const merged = { subject: mergeFields(step.subject ?? '', contact, senderName), body: mergeFields(step.body, contact, senderName) };

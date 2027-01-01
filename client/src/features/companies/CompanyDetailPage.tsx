@@ -26,7 +26,9 @@ export default function CompanyDetailPage() {
   if (isLoading) return <PageLoader />;
   if (error || !company) return <p className="card p-6 text-sm text-red-600">{getErrorMessage(error, 'Company not found')}</p>;
 
-  const editable = canEdit(company.ownerId);
+  const mine = canEdit(company.ownerId);
+  // A company without an owner can be completed by whoever has a contact there.
+  const editable = mine || !company.ownerId;
 
   const del = async () => {
     if (!(await confirmDialog({ title: `Delete ${company.name}?`, message: 'Its contacts are kept but unlinked from the company. This cannot be undone.' }))) return;
@@ -71,9 +73,11 @@ export default function CompanyDetailPage() {
               <button className="btn-secondary" onClick={() => setEditing(true)}>
                 <Pencil className="h-4 w-4" /> Edit
               </button>
-              <button className="btn-ghost" onClick={del} aria-label="Delete company">
-                <Trash2 className="h-4 w-4" />
-              </button>
+              {mine && (
+                <button className="btn-ghost" onClick={del} aria-label="Delete company">
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              )}
             </>
           )}
         </div>

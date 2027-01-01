@@ -8,6 +8,7 @@ import { prisma } from '../../lib/prisma.js';
  */
 export interface CompanyRow {
   id: string;
+  ownerId: string | null;
   name: string;
   domain: string | null;
   industry: string | null;
@@ -133,7 +134,7 @@ export class ImportStore {
     const [companies, contacts, history] = await Promise.all([
       prisma.company.findMany({
         where: { workspaceId },
-        select: { id: true, name: true, domain: true, industry: true, size: true, city: true, country: true },
+        select: { id: true, ownerId: true, name: true, domain: true, industry: true, size: true, city: true, country: true },
         orderBy: oldestFirst,
       }),
       prisma.contact.findMany({

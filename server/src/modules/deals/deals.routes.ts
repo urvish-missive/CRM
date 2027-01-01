@@ -13,8 +13,8 @@ import {
   parse,
 } from '../../lib/validate.js';
 import { AppError, notFound } from '../../lib/errors.js';
-import { assertCanEdit, assertLinks, resolveOwner, userSummary } from '../../lib/access.js';
-import { currentUser } from '../../middleware/auth.js';
+import { assertCanEdit, assertLinks, ownRecords, resolveOwner, userSummary } from '../../lib/access.js';
+import { currentUser, type AuthUser } from '../../middleware/auth.js';
 
 const router = Router();
 
@@ -58,10 +58,10 @@ const filterQuery = z.object({
   status: z.enum(['open', 'won', 'lost', 'all']).default('all'),
 });
 
-function dealWhere(workspaceId: string, q: z.infer<typeof filterQuery>): Prisma.DealWhereInput {
+function dealWhere(me: AuthUser, q: z.infer<typeof filterQuery>): Prisma.DealWhereInput {
   const kind: Record<string, StageKind | undefined> = { open: 'OPEN', won: 'WON', lost: 'LOST', all: undefined };
   return {
-    workspaceId,
+    AND: ownRecords(me),
     ...(q.ownerId && { ownerId: q.ownerId === 'none' ? null : q.ownerId }),
     ...(q.companyId && { companyId: q.companyId }),
     ...(q.contactId && { contactId: q.contactId }),
@@ -88,7 +88,7 @@ router.get('/', async (req, res) => {
     }),
     req.query,
   );
-  const where = dealWhere(me.workspaceId, q);
+  const where = dealWhere(me, q);
   const [total, rows, sum] = await prisma.$transaction([
     prisma.deal.count({ where }),
     prisma.deal.findMany({
@@ -118,7 +118,7 @@ router.get('/board', async (req, res) => {
     prisma.deal.findMany({
       where: {
         AND: [
-          dealWhere(me.workspaceId, { ...q, status: 'all' }),
+          dealWhere(me, { ...q, status: 'all' }),
           { OR: [{ closedAt: null }, { closedAt: { gte: recent } }] },
         ],
       },
@@ -143,8 +143,8 @@ router.get('/board', async (req, res) => {
   );
 });
 
-async function getDeal(workspaceId: string, id: string) {
-  const deal = await prisma.deal.findFirst({ where: { id, workspaceId }, include: dealInclude });
+async function getDeal(me: AuthUser, id: string) {
+  const deal = await prisma.deal.findFirst({ where: { id, ...ownRecords(me) }, include: dealInclude });
   if (!deal) throw notFound('Deal');
   return deal;
 }
@@ -158,13 +158,13 @@ async function getStage(workspaceId: string, stageId: string) {
 router.get('/:id', async (req, res) => {
   const me = currentUser(req);
   const { id } = parse(idParam, req.params);
-  res.json(serialize(await getDeal(me.workspaceId, id)));
+  res.json(serialize(await getDeal(me, id)));
 });
 
 router.post('/', async (req, res) => {
   const me = currentUser(req);
   const body = parse(dealBody, req.body);
-  await assertLinks(me.workspaceId, { companyId: body.companyId, contactId: body.contactId });
+  await assertLinks(me, { companyId: body.companyId, contactId: body.contactId });
   const stage = body.stageId
     ? await getStage(me.workspaceId, body.stageId)
     : await prisma.stage.findFirst({ where: { workspaceId: me.workspaceId, kind: 'OPEN' }, orderBy: { position: 'asc' } });
@@ -195,9 +195,9 @@ router.patch('/:id', async (req, res) => {
   const me = currentUser(req);
   const { id } = parse(idParam, req.params);
   const body = parse(updateBody, req.body);
-  const current = await getDeal(me.workspaceId, id);
+  const current = await getDeal(me, id);
   assertCanEdit(me, current.ownerId, 'deal');
-  await assertLinks(me.workspaceId, { companyId: body.companyId, contactId: body.contactId });
+  await assertLinks(me, { companyId: body.companyId, contactId: body.contactId });
   const ownerId = await resolveOwner(me, body.ownerId);
 
   let closedAt: Date | null | undefined;
@@ -225,7 +225,7 @@ router.patch('/:id', async (req, res) => {
 router.delete('/:id', async (req, res) => {
   const me = currentUser(req);
   const { id } = parse(idParam, req.params);
-  const current = await getDeal(me.workspaceId, id);
+  const current = await getDeal(me, id);
   assertCanEdit(me, current.ownerId, 'deal');
   await prisma.deal.delete({ where: { id } });
   res.status(204).end();

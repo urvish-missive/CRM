@@ -228,11 +228,11 @@ export function OwnerSelect({
   disabled?: boolean;
 }) {
   const { data: team = [] } = useGetTeamQuery();
-  const { editAll, user } = usePermissions();
+  const { editAll, isAdmin, user } = usePermissions();
   const options = team.filter((m) => m.id === value || (m.active && (editAll || m.id === user?.id)));
   return (
     <select id={id} className="input" value={value ?? ''} disabled={disabled} onChange={(e) => onChange(e.target.value || null)}>
-      {allowNone && editAll && <option value="">{noneLabel}</option>}
+      {allowNone && (isAdmin || !value) && <option value="">{noneLabel}</option>}
       {options.map((m) => (
         <option key={m.id} value={m.id}>
           {m.name}
@@ -244,10 +244,11 @@ export function OwnerSelect({
   );
 }
 
-/** Filter dropdown: everyone, me, a teammate, or nobody. */
+/** Filter dropdown: everyone, me, a teammate, or nobody. Only admins see other people's records, so only they get it. */
 export function OwnerFilter({ value, onChange, label = 'All owners' }: { value: string; onChange: (v: string) => void; label?: string }) {
   const { data: team = [] } = useGetTeamQuery();
-  const { user } = usePermissions();
+  const { user, isAdmin } = usePermissions();
+  if (!isAdmin) return null;
   return (
     <select className="input w-auto" value={value} onChange={(e) => onChange(e.target.value)} aria-label="Owner">
       <option value="">{label}</option>

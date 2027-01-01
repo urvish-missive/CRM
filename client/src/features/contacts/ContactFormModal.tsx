@@ -90,6 +90,10 @@ export function ContactFormModal({
         setLookupInfo({ tone: 'warn', text: `${[r.existing.firstName, r.existing.lastName].filter(Boolean).join(' ')} is already in your contacts.`, existing: r.existing });
         return;
       }
+      if (r.taken) {
+        setLookupInfo({ tone: 'warn', text: 'This person is already in the CRM but is not assigned to you. Ask an admin to assign them to you.' });
+        return;
+      }
       const d = r.result!;
       const filled: string[] = [];
       setForm((f) => {

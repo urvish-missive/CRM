@@ -12,9 +12,14 @@ export function usePermissions() {
     role,
     currency: workspace?.currency ?? 'USD',
     isAdmin: role === 'ADMIN',
+    /** Managers and admins: hand records to a teammate, make automation rules. */
     editAll,
-    /** Reps edit records they own or that nobody owns; managers and admins edit everything. */
-    canEdit: (ownerId: string | null | undefined) => editAll || !ownerId || ownerId === user?.id,
+    /** Admins see and edit every record, everyone else only their own. */
+    canEdit: (ownerId: string | null | undefined) => role === 'ADMIN' || (Boolean(ownerId) && ownerId === user?.id),
+    /** Templates are shared by the team. */
+    canEditTemplate: (createdById: string | null) => editAll || !createdById || createdById === user?.id,
+    /** Mailboxes are personal: your own or a shared one. Admins use all of them. */
+    canUseMailbox: (ownerId: string | null) => role === 'ADMIN' || !ownerId || ownerId === user?.id,
     canEditActivity: (a: { authorId: string | null; assigneeId: string | null }) =>
       editAll || a.authorId === user?.id || a.assigneeId === user?.id,
   };

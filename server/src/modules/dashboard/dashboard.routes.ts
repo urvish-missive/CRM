@@ -56,6 +56,8 @@ function periodRange(q: z.infer<typeof query>, now: Date) {
 router.get('/', async (req, res) => {
   const me = currentUser(req);
   const q = parse(query, req.query);
+  // Everyone but an admin sees their own numbers, whatever was asked for.
+  if (me.role !== 'ADMIN') q.ownerId = me.id;
   const ws = me.workspaceId;
   const now = new Date();
 

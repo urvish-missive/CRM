@@ -10,9 +10,9 @@ import { useCreateInviteMutation, useGetInvitesQuery, useGetTeamQuery, useRevoke
 import { confirmDialog } from '@/components/ui/ConfirmDialog';
 
 const roleHelp: Record<Role, string> = {
-  ADMIN: 'Everything, plus team, pipeline and workspace settings',
-  MANAGER: 'Sees and edits every record',
-  REP: 'Sees every record, edits the ones they own',
+  ADMIN: 'Sees and edits everything, plus team and workspace settings',
+  MANAGER: 'Sees and edits only their own records, and can hand them to a teammate',
+  REP: 'Sees and edits only their own records',
 };
 
 export default function TeamPage() {

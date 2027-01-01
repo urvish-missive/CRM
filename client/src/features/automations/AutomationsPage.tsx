@@ -24,7 +24,7 @@ const runTone: Record<AutomationRun['status'], [string, Tone]> = {
 };
 
 export default function AutomationsPage() {
-  const { editAll } = usePermissions();
+  const { editAll, isAdmin } = usePermissions();
   const { data: rules, isLoading, error } = useGetAutomationsQuery(undefined, { pollingInterval: 30_000 });
   const { data: campaigns = [] } = useGetCampaignsQuery();
   const { data: team = [] } = useGetTeamQuery();
@@ -62,7 +62,7 @@ export default function AutomationsPage() {
     <div>
       <PageHeader
         title="Automations"
-        description="Rules that do the routine work: when something happens to a lead, the CRM acts within about a minute."
+        description={`Rules that do the routine work: when something happens to a lead, the CRM acts within about a minute. ${isAdmin ? "Your rules act on every lead, a manager's only on their own." : 'Your rules act only on the leads you own.'}`}
         actions={
           editAll && (
             <button className="btn-primary" onClick={() => setForm({ rule: blank })}>
@@ -94,6 +94,11 @@ export default function AutomationsPage() {
                   {r.conditions.stages.length > 0 && ` · ${r.conditions.stages.map((s) => lifecycleLabels[s]).join(', ')}`}
                   {r.conditions.source && ` · source contains "${r.conditions.source}"`}
                 </p>
+                {isAdmin && r.createdBy && team.some((m) => m.id === r.createdBy!.id && m.role !== 'ADMIN') && (
+                  <p className="mt-1 text-sm text-slate-600">
+                    <span className="font-medium">For:</span> leads owned by {r.createdBy.name}
+                  </p>
+                )}
                 <ul className="mt-1 space-y-0.5 text-sm text-slate-600">
                   {r.actions.map((a, i) => (
                     <li key={i} className="flex items-start gap-1.5">
@@ -142,7 +147,7 @@ export default function AutomationsPage() {
           </div>
         </section>
       )}
-      {!editAll && !rules.length && <p className="card p-6 text-sm text-slate-500">No rules yet. A manager or an admin can add them.</p>}
+      {!editAll && !rules.length && <p className="card p-6 text-sm text-slate-500">Your admin sets up the rules. What they did with your leads is listed here.</p>}
 
       <History />
       {form && <AutomationFormModal id={form.id} initial={form.rule} onClose={() => setForm(null)} />}

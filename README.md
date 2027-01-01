@@ -19,9 +19,12 @@ an AI message writer.
 
 - **Workspace and roles.** Signing up creates a workspace for your company and makes you its **Admin**. Admins invite
   teammates from **Team**: the app emails a one-time invite link (valid 7 days) from your connected mailbox, and shows it to copy.
-  - **Admin**: everything, plus team, pipeline and workspace settings.
-  - **Manager**: sees and edits every record.
-  - **Sales rep**: sees every record, and edits the ones they own (or that nobody owns). Reps can only assign records to themselves.
+  - **Admin**: sees and edits everything, plus team, pipeline and workspace settings.
+  - **Manager**: sees and edits only the contacts, companies, campaigns and mailboxes they own (also on the dashboard), can
+    hand their records to a teammate, and can make automation rules for their own leads.
+  - **Sales rep**: sees and edits only what they own, and can only assign records to themselves.
+  - A company is also visible to whoever owns a contact there. Records without an owner (such as website leads) are seen
+    by admins only: filter Contacts by Unassigned, tick them and choose **Assign to**.
   - Admins can change roles and turn a person's access off. Their records stay and can be reassigned.
 - **Companies**: name, website, industry, size, location, owner. A company page shows its contacts, deals, open
   pipeline value and all activity on the company, its contacts and its deals.
@@ -117,7 +120,7 @@ built web app and runs the campaign sender. Run a single instance of the app.
 - **Score** (0-100, `services/lead-score.ts`) is worked out on request from
   contact details and engagement. The dashboard's *Needs attention* lists due follow-ups, hot leads and quiet leads.
 - **Automations** (`/automations`, `services/automations.ts`): rules made of a trigger, conditions and up to five actions. Events are
-  saved as pending runs and carried out by the background worker, so `WORKER_ENABLED` must be on. Managers and admins edit rules.
+  saved as pending runs and carried out by the background worker, so `WORKER_ENABLED` must be on. An admin's rules act on every lead, a manager's only on the leads that manager owns.
   Changes made by a rule don't trigger other rules, and file imports don't count as new leads.
 
 ## Going live (Hostinger)

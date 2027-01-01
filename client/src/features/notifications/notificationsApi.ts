@@ -3,7 +3,7 @@ import type { AppNotification } from '@/types';
 
 export const notificationsApi = api.injectEndpoints({
   endpoints: (build) => ({
-    getNotifications: build.query<{ unread: number; items: AppNotification[] }, void>({
+    getNotifications: build.query<{ total: number; unread: number; items: AppNotification[] }, void>({
       query: () => '/notifications',
       providesTags: ['Notification'],
     }),
@@ -12,7 +12,11 @@ export const notificationsApi = api.injectEndpoints({
       query: (body) => ({ url: '/notifications/read', method: 'POST', body }),
       invalidatesTags: ['Notification'],
     }),
+    deleteNotification: build.mutation<void, string>({
+      query: (id) => ({ url: `/notifications/${id}`, method: 'DELETE' }),
+      invalidatesTags: ['Notification'],
+    }),
   }),
 });
 
-export const { useGetNotificationsQuery, useMarkNotificationsReadMutation } = notificationsApi;
+export const { useGetNotificationsQuery, useMarkNotificationsReadMutation, useDeleteNotificationMutation } = notificationsApi;

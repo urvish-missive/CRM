@@ -3,15 +3,19 @@ import { AutomationTrigger, type Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../../lib/prisma.js';
 import { AppError, notFound } from '../../lib/errors.js';
-import { requireRole, userSummary } from '../../lib/access.js';
+import { canUseMailbox, ownRecords, requireRole, userSummary } from '../../lib/access.js';
 import { idParam, pageMeta, paginate, parse } from '../../lib/validate.js';
-import { currentUser } from '../../middleware/auth.js';
+import { currentUser, type AuthUser } from '../../middleware/auth.js';
 import { CONNECT_NOTE_LIMIT } from '../../services/ai-writer.js';
 import { actionsSchema, conditionsSchema, sweepSoon, type AutomationAction } from '../../services/automations.js';
 
-/** Automation rules. Everyone can see them; managers and admins can change them, because they act on every lead. */
+/**
+ * Automation rules. An admin's rules act on every lead; a manager's only on the leads that manager owns.
+ * Admins see and change every rule, managers their own.
+ */
 const router = Router();
 const canManage = requireRole('ADMIN', 'MANAGER');
+const visibleRules = (me: AuthUser): Prisma.AutomationWhereInput => ({ workspaceId: me.workspaceId, ...(me.role !== 'ADMIN' && { createdById: me.id }) });
 
 const body = z.object({
   name: z.string().trim().min(1, 'Give the rule a name').max(120),
@@ -22,14 +26,16 @@ const body = z.object({
 });
 type Body = z.infer<typeof body>;
 
-async function check(workspaceId: string, b: Pick<Body, 'trigger' | 'conditions' | 'actions'>) {
+async function check(me: AuthUser, b: Pick<Body, 'trigger' | 'conditions' | 'actions'>) {
+  const { workspaceId } = me;
   const bad = (message: string) => new AppError(422, message, 'VALIDATION_ERROR');
   if ((b.trigger === 'STAGE_CHANGED' || b.trigger === 'NO_ACTIVITY') && !b.conditions.stages.length) throw bad('Choose at least one stage');
   for (const a of b.actions as AutomationAction[]) {
     if (a.type === 'ADD_TO_CAMPAIGN') {
-      const c = await prisma.campaign.findFirst({ where: { id: a.campaignId, workspaceId }, select: { status: true } });
+      const c = await prisma.campaign.findFirst({ where: { id: a.campaignId, ...ownRecords(me) }, select: { status: true, sender: { select: { ownerId: true } } } });
       if (!c) throw bad('Choose a campaign');
       if (c.status === 'COMPLETED') throw bad('That campaign has finished. Choose another one, or duplicate it.');
+      if (c.sender && !canUseMailbox(me, c.sender.ownerId)) throw bad("That campaign sends from a teammate's mailbox. Choose one that uses yours, or ask an admin.");
     }
     if (a.type === 'ASSIGN_OWNER') {
       const u = await prisma.user.findFirst({ where: { id: a.ownerId, workspaceId, active: true }, select: { id: true } });
@@ -44,7 +50,7 @@ async function check(workspaceId: string, b: Pick<Body, 'trigger' | 'conditions'
 router.get('/', async (req, res) => {
   const me = currentUser(req);
   const rules = await prisma.automation.findMany({
-    where: { workspaceId: me.workspaceId },
+    where: visibleRules(me),
     include: { createdBy: userSummary },
     orderBy: { createdAt: 'asc' },
   });
@@ -68,14 +74,18 @@ router.get('/', async (req, res) => {
   );
 });
 
-/** What the rules did, newest first. */
+/** What the rules did, newest first: for everyone but an admin, what they did with their own leads. */
 router.get('/runs', async (req, res) => {
   const me = currentUser(req);
   const q = parse(
     z.object({ page: z.coerce.number().int().min(1).default(1), pageSize: z.coerce.number().int().min(1).max(100).default(20), automationId: z.string().max(50).optional() }),
     req.query,
   );
-  const where: Prisma.AutomationRunWhereInput = { automation: { workspaceId: me.workspaceId }, ...(q.automationId && { automationId: q.automationId }) };
+  const where: Prisma.AutomationRunWhereInput = {
+    automation: { workspaceId: me.workspaceId },
+    contact: ownRecords(me),
+    ...(q.automationId && { automationId: q.automationId }),
+  };
   const [total, data] = await prisma.$transaction([
     prisma.automationRun.count({ where }),
     prisma.automationRun.findMany({
@@ -91,7 +101,7 @@ router.get('/runs', async (req, res) => {
 router.post('/', canManage, async (req, res) => {
   const me = currentUser(req);
   const b = parse(body, req.body);
-  await check(me.workspaceId, b);
+  await check(me, b);
   const rule = await prisma.automation.create({ data: { ...b, workspaceId: me.workspaceId, createdById: me.id } });
   sweepSoon();
   res.status(201).json(rule);
@@ -100,14 +110,14 @@ router.post('/', canManage, async (req, res) => {
 router.patch('/:id', canManage, async (req, res) => {
   const me = currentUser(req);
   const { id } = parse(idParam, req.params);
-  const current = await prisma.automation.findFirst({ where: { id, workspaceId: me.workspaceId } });
+  const current = await prisma.automation.findFirst({ where: { id, ...visibleRules(me) } });
   if (!current) throw notFound('Automation');
   // Switching on or off sends only { enabled }; the editor sends the whole rule.
   const toggle = z.object({ enabled: z.boolean() }).strict().safeParse(req.body);
   const data = toggle.success ? toggle.data : parse(body, req.body);
   const enabling = data.enabled && !current.enabled;
   if (!toggle.success || enabling) {
-    await check(me.workspaceId, toggle.success ? parse(body, { ...current, enabled: true }) : (data as Body));
+    await check(me, toggle.success ? parse(body, { ...current, enabled: true }) : (data as Body));
   }
   const rule = await prisma.automation.update({ where: { id }, data });
   sweepSoon();
@@ -117,7 +127,7 @@ router.patch('/:id', canManage, async (req, res) => {
 router.delete('/:id', canManage, async (req, res) => {
   const me = currentUser(req);
   const { id } = parse(idParam, req.params);
-  const gone = await prisma.automation.deleteMany({ where: { id, workspaceId: me.workspaceId } });
+  const gone = await prisma.automation.deleteMany({ where: { id, ...visibleRules(me) } });
   if (!gone.count) throw notFound('Automation');
   res.status(204).end();
 });

@@ -1,6 +1,7 @@
 import { LifecycleStage, LinkedInKind, type AutomationTrigger, type Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { logger } from '../lib/logger.js';
+import { moveFollowUps } from '../lib/access.js';
 import { prisma } from '../lib/prisma.js';
 import { CONNECT_NOTE_LIMIT, aiCredentialsPresent } from './ai-writer.js';
 import { CLOSED_STAGES, scoreLeads } from './lead-score.js';
@@ -56,6 +57,11 @@ const readActions = (v: unknown) => {
   return r.success ? r.data : [];
 };
 
+/** An admin's rule acts on every lead, a manager's only on their own. */
+const withAuthor = { createdBy: { select: { id: true, role: true } } } satisfies Prisma.AutomationInclude;
+const onlyOwner = (rule: Prisma.AutomationGetPayload<{ include: typeof withAuthor }>) =>
+  rule.createdBy && rule.createdBy.role !== 'ADMIN' ? rule.createdBy.id : null;
+
 /** These can happen again to the same lead; every other trigger runs a rule once per lead. */
 const REPEATS: AutomationTrigger[] = ['FORM_SUBMITTED', 'REPLIED', 'STAGE_CHANGED', 'NO_ACTIVITY'];
 
@@ -64,13 +70,15 @@ export async function leadEvent(trigger: AutomationTrigger, workspaceId: string,
   try {
     const ids = [contactIds].flat();
     if (!ids.length) return;
-    const rules = await prisma.automation.findMany({ where: { workspaceId, enabled: true, trigger } });
+    const rules = await prisma.automation.findMany({ where: { workspaceId, enabled: true, trigger }, include: withAuthor });
     if (!rules.length) return;
-    const contacts = await prisma.contact.findMany({ where: { workspaceId, id: { in: ids } }, select: { id: true, lifecycle: true, source: true } });
+    const contacts = await prisma.contact.findMany({ where: { workspaceId, id: { in: ids } }, select: { id: true, ownerId: true, lifecycle: true, source: true } });
     for (const rule of rules) {
       const cond = readConditions(rule.conditions);
+      const owner = onlyOwner(rule);
       let hits = contacts.filter(
         (c) =>
+          (!owner || c.ownerId === owner) &&
           (!cond.stages.length || cond.stages.includes(c.lifecycle)) &&
           (!cond.source || (c.source ?? '').toLowerCase().includes(cond.source.toLowerCase())),
       );
@@ -189,6 +197,7 @@ async function act(a: AutomationAction, rule: Rule, lead: Lead): Promise<Outcome
       const user = await prisma.user.findFirst({ where: { id: a.ownerId, workspaceId: ws, active: true }, select: { name: true } });
       if (!user) throw new Error('That teammate is no longer active');
       await prisma.contact.update({ where: { id: lead.id }, data: { ownerId: a.ownerId } });
+      await moveFollowUps([lead.id], lead.ownerId, a.ownerId);
       lead.ownerId = a.ownerId;
       return did(`Assigned to ${user.name}`);
     }
@@ -212,12 +221,17 @@ export async function runAutomations() {
   for (const { id } of pending) {
     const claimed = await prisma.automationRun.updateMany({ where: { id, status: 'PENDING' }, data: { status: 'RUNNING' } });
     if (!claimed.count) continue;
-    const run = await prisma.automationRun.findUnique({ where: { id }, include: { automation: true, contact: { include: { company: true } } } });
+    const run = await prisma.automationRun.findUnique({ where: { id }, include: { automation: { include: withAuthor }, contact: { include: { company: true } } } });
     if (!run) continue;
     const finish = (status: 'DONE' | 'SKIPPED' | 'FAILED', result: string) =>
       prisma.automationRun.update({ where: { id }, data: { status, result: result.slice(0, 1000), finishedAt: new Date() } });
     if (!run.automation.enabled) {
       await finish('SKIPPED', 'The rule was turned off');
+      continue;
+    }
+    const owner = onlyOwner(run.automation);
+    if (owner && run.contact.ownerId !== owner) {
+      await finish('SKIPPED', 'The lead now belongs to someone else');
       continue;
     }
     const results: string[] = [];
@@ -247,16 +261,18 @@ export const sweepSoon = () => {
 export async function findQuietLeads(now = new Date()) {
   if (now.getTime() - lastSweep < 60 * 60 * 1000) return;
   lastSweep = now.getTime();
-  const rules = await prisma.automation.findMany({ where: { enabled: true, trigger: 'NO_ACTIVITY' } });
+  const rules = await prisma.automation.findMany({ where: { enabled: true, trigger: 'NO_ACTIVITY' }, include: withAuthor });
   for (const rule of rules) {
     const cond = readConditions(rule.conditions);
     const today = await prisma.automationRun.count({ where: { automationId: rule.id, createdAt: { gte: new Date(now.getTime() - DAY) } } });
     const room = QUIET_PER_DAY - today;
     if (room <= 0) continue;
+    const owner = onlyOwner(rule);
     const leads = await prisma.contact.findMany({
       where: {
         workspaceId: rule.workspaceId,
         doNotContact: false,
+        ...(owner && { ownerId: owner }),
         createdAt: { lt: new Date(now.getTime() - cond.days * DAY) },
         lifecycle: cond.stages.length ? { in: cond.stages } : { notIn: CLOSED_STAGES },
         ...(cond.source && { source: { contains: cond.source } }),

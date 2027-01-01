@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { prisma } from '../../lib/prisma.js';
 import { idParam, optionalDate, optionalId, optionalText, pageMeta, paginate, parse } from '../../lib/validate.js';
 import { AppError, notFound } from '../../lib/errors.js';
-import { assertLinks, canEditAll, forbidden, userSummary } from '../../lib/access.js';
+import { assertLinks, canEditAll, forbidden, userSummary, visibleActivities } from '../../lib/access.js';
 import { currentUser, type AuthUser } from '../../middleware/auth.js';
 
 const router = Router();
@@ -31,7 +31,7 @@ const activityInclude = {
   deal: { select: { id: true, title: true } },
 } satisfies Prisma.ActivityInclude;
 
-/** Authors and assignees can change an activity; managers and admins can change any. */
+/** Authors and assignees can change an activity; managers and admins can change any they can see. */
 const canEditActivity = (me: AuthUser, a: { authorId: string | null; assigneeId: string | null }) =>
   canEditAll(me) || a.authorId === me.id || a.assigneeId === me.id;
 
@@ -87,8 +87,7 @@ router.get('/', async (req, res) => {
     });
 
   const where: Prisma.ActivityWhereInput = {
-    workspaceId: me.workspaceId,
-    AND: scope,
+    AND: [visibleActivities(me), ...scope],
     ...(q.assigneeId && { assigneeId: q.assigneeId === 'none' ? null : q.assigneeId }),
     ...(q.type && { type: q.type }),
     ...(q.status === 'open' && { completedAt: null }),
@@ -118,7 +117,7 @@ router.get('/summary', async (req, res) => {
   const start = todayStart ?? new Date(new Date().setHours(0, 0, 0, 0));
   const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
   const base: Prisma.ActivityWhereInput = {
-    workspaceId: me.workspaceId,
+    AND: visibleActivities(me),
     completedAt: null,
     assigneeId: assigneeId === 'none' ? null : (assigneeId ?? me.id),
   };
@@ -137,7 +136,7 @@ router.post('/', async (req, res) => {
   if (!body.contactId && !body.companyId && !body.dealId && !body.dueAt && body.type !== 'TASK') {
     throw new AppError(422, 'Link the activity to a contact, company or deal', 'VALIDATION_ERROR');
   }
-  await assertLinks(me.workspaceId, body);
+  await assertLinks(me, body);
   const { completed, ...data } = body;
   const done = completed ?? (body.type === 'NOTE' || (!body.dueAt && body.type !== 'TASK'));
   const assigneeId = (await resolveAssignee(me, body.assigneeId)) ?? (done ? null : me.id);
@@ -153,10 +152,10 @@ router.patch('/:id', async (req, res) => {
   const me = currentUser(req);
   const { id } = parse(idParam, req.params);
   const body = parse(activityBody.partial(), req.body);
-  const current = await prisma.activity.findFirst({ where: { id, workspaceId: me.workspaceId } });
+  const current = await prisma.activity.findFirst({ where: { id, AND: visibleActivities(me) } });
   if (!current) throw notFound('Activity');
   if (!canEditActivity(me, current)) throw forbidden('Only the author, the assignee, a manager or an admin can change this');
-  await assertLinks(me.workspaceId, body);
+  await assertLinks(me, body);
   const { completed, ...data } = body;
   const activity = await prisma.activity.update({
     where: { id },
@@ -173,7 +172,7 @@ router.patch('/:id', async (req, res) => {
 router.delete('/:id', async (req, res) => {
   const me = currentUser(req);
   const { id } = parse(idParam, req.params);
-  const current = await prisma.activity.findFirst({ where: { id, workspaceId: me.workspaceId } });
+  const current = await prisma.activity.findFirst({ where: { id, AND: visibleActivities(me) } });
   if (!current) throw notFound('Activity');
   if (!canEditActivity(me, current)) throw forbidden('Only the author, the assignee, a manager or an admin can delete this');
   await prisma.activity.delete({ where: { id } });

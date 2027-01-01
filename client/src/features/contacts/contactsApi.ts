@@ -16,6 +16,8 @@ export interface LinkedInLookup {
   linkedinUrl: string;
   /** A contact with this profile already exists. */
   existing: { id: string; firstName: string; lastName: string | null } | null;
+  /** In the CRM already, but owned by someone else. */
+  taken?: boolean;
   result: {
     firstName: string | null;
     lastName: string | null;

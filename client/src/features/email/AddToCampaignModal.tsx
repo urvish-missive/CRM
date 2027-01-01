@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { Badge, Field, Modal, Pagination, Spinner } from '@/components/ui';
 import { OwnerFilter } from '@/components/pickers';
 import { useDebounce } from '@/hooks/useDebounce';
+import { usePermissions } from '@/hooks/usePermissions';
 import { cn, getErrorMessage, lifecycleLabels, personName } from '@/lib/utils';
 import type { LifecycleStage, LinkedInStatus } from '@/types';
 import { useGetContactsQuery } from '@/features/contacts/contactsApi';
@@ -27,8 +28,9 @@ export function AddToCampaignModal({
   contactIds?: string[];
   campaignId?: string;
 }) {
+  const { canUseMailbox, isAdmin } = usePermissions();
   const { data: campaigns = [] } = useGetCampaignsQuery(undefined, { skip: Boolean(fixedCampaign) });
-  const choosable = campaigns.filter((c) => c.status !== 'COMPLETED');
+  const choosable = campaigns.filter((c) => c.status !== 'COMPLETED' && (!c.sender || canUseMailbox(c.sender.ownerId)));
   const [campaignId, setCampaignId] = useState(fixedCampaign ?? '');
   const [mode, setMode] = useState<Mode>('pick');
   const [lifecycle, setLifecycle] = useState<LifecycleStage | ''>('');
@@ -60,7 +62,7 @@ export function AddToCampaignModal({
       const notes = [
         r.doNotContact && `${r.doNotContact} marked do not contact`,
         r.alreadyIn && `${r.alreadyIn} already in it`,
-        r.notYours && `${r.notYours} owned by other reps`,
+        r.notYours && `${r.notYours} not yours`,
       ].filter(Boolean);
       toast.success(`${r.added} contact(s) added${notes.length ? `, skipped ${notes.join(', ')}` : ''}.`);
       onClose();
@@ -152,9 +154,11 @@ export function AddToCampaignModal({
                   ))}
                 </select>
               </Field>
-              <Field label="Owner" htmlFor="atc-owner">
-                <OwnerFilter value={ownerId} onChange={setOwnerId} />
-              </Field>
+              {isAdmin && (
+                <Field label="Owner" htmlFor="atc-owner">
+                  <OwnerFilter value={ownerId} onChange={setOwnerId} />
+                </Field>
+              )}
             </div>
             {mode === 'pick' ? (
               <PeoplePicker search={search} lifecycle={lifecycle} ownerId={ownerId} linkedin={linkedin} picked={picked} onChange={setPicked} />

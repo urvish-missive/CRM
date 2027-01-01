@@ -3,7 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../../lib/prisma.js';
 import { notFound } from '../../lib/errors.js';
-import { assertCanEdit } from '../../lib/access.js';
+import { ownRecords, visibleActivities } from '../../lib/access.js';
 import { idParam, parse } from '../../lib/validate.js';
 import { currentUser } from '../../middleware/auth.js';
 import { leadEvent } from '../../services/automations.js';
@@ -28,16 +28,18 @@ router.get('/attention', async (req, res) => {
   const me = currentUser(req);
   const q = parse(z.object({ ownerId: z.string().max(50).optional(), endOfToday: z.coerce.date().optional() }), req.query);
   const now = new Date();
+  // Everyone but an admin sees their own leads and follow-ups, whatever was asked for.
+  const ownerId = me.role === 'ADMIN' ? q.ownerId : me.id;
   const due: Prisma.ActivityWhereInput = {
-    workspaceId: me.workspaceId,
+    AND: visibleActivities(me),
     completedAt: null,
     contactId: { not: null },
     dueAt: { lt: q.endOfToday ?? new Date(now.getTime() + DAY) },
-    ...(q.ownerId && { assigneeId: q.ownerId === 'none' ? null : q.ownerId }),
+    ...(ownerId && { assigneeId: ownerId === 'none' ? null : ownerId }),
   };
   const [rows, followUps, followUpCount] = await Promise.all([
     prisma.contact.findMany({
-      where: { workspaceId: me.workspaceId, doNotContact: false, lifecycle: { notIn: CLOSED_STAGES }, ...ownerWhere(q.ownerId) },
+      where: { workspaceId: me.workspaceId, doNotContact: false, lifecycle: { notIn: CLOSED_STAGES }, ...ownerWhere(ownerId) },
       select: card,
       take: 5000,
     }),
@@ -72,9 +74,8 @@ router.post('/:id/replied', async (req, res) => {
   const me = currentUser(req);
   const { id } = parse(idParam, req.params);
   const { channel } = parse(z.object({ channel: z.enum(['EMAIL', 'LINKEDIN']).default('EMAIL') }), req.body ?? {});
-  const contact = await prisma.contact.findFirst({ where: { id, workspaceId: me.workspaceId }, select: { ownerId: true } });
+  const contact = await prisma.contact.findFirst({ where: { id, ...ownRecords(me) }, select: { id: true } });
   if (!contact) throw notFound('Contact');
-  assertCanEdit(me, contact.ownerId, 'contact');
   const [stopped] = await prisma.$transaction([
     prisma.campaignEnrollment.updateMany({ where: { contactId: id, status: 'ACTIVE' }, data: { status: 'REPLIED', nextRunAt: null } }),
     prisma.activity.create({

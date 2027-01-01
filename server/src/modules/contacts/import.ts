@@ -212,9 +212,9 @@ export async function importContacts(
       country: info.country?.slice(0, 100) || null,
     };
     const existing = store.company(name.slice(0, 150));
-    if (!existing) return store.addCompany({ name: name.slice(0, 150), ...details }).id;
-    // Only fill in what the company is missing.
-    for (const k of Object.keys(details) as (keyof typeof details)[]) existing[k] ||= details[k];
+    if (!existing) return store.addCompany({ name: name.slice(0, 150), ownerId: me.id, ...details }).id;
+    // Only fill in what the company is missing, and only in your own.
+    if (canEditOwned(me, existing.ownerId)) for (const k of Object.keys(details) as (keyof typeof details)[]) existing[k] ||= details[k];
     return existing.id;
   }
 
@@ -355,7 +355,7 @@ export async function importContacts(
       let contactId: string;
       if (existing) {
         if (!canEditOwned(me, existing.ownerId)) {
-          errors.push({ row: where, message: `${mail ?? linkedinUrl ?? data.firstName} belongs to another rep and was left unchanged` });
+          errors.push({ row: where, message: `${mail ?? linkedinUrl ?? data.firstName} is already in the CRM but is not yours, so it was left unchanged` });
           continue;
         }
         store.updateContact(existing, {

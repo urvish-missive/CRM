@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { LinkedInKind, StepChannel } from '@prisma/client';
 import { z } from 'zod';
 import { env } from '../../config/env.js';
+import { assertLinks } from '../../lib/access.js';
 import { optionalText, parse } from '../../lib/validate.js';
 import { currentUser } from '../../middleware/auth.js';
 import { writeMessage, aiCredentialsPresent } from '../../services/ai-writer.js';
@@ -28,6 +29,7 @@ router.post('/write', async (req, res) => {
     }),
     req.body,
   );
+  await assertLinks(me, { contactId: body.contactId, dealId: body.dealId });
   res.json(await writeMessage({ ...body, workspaceId: me.workspaceId, senderName: me.name }));
 });
 

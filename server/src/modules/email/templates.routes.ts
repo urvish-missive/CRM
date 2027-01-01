@@ -4,11 +4,16 @@ import { z } from 'zod';
 import { prisma } from '../../lib/prisma.js';
 import { idParam, optionalText, parse } from '../../lib/validate.js';
 import { notFound } from '../../lib/errors.js';
-import { assertCanEdit, userSummary } from '../../lib/access.js';
-import { currentUser } from '../../middleware/auth.js';
+import { canEditAll, forbidden, userSummary } from '../../lib/access.js';
+import { currentUser, type AuthUser } from '../../middleware/auth.js';
 
 /** Reusable email and LinkedIn texts, shared across the workspace. */
 const router = Router();
+
+/** Templates are shared: managers and admins change all of them, reps their own and those without an author. */
+function assertCanEditTemplate(me: AuthUser, createdById: string | null) {
+  if (!canEditAll(me) && createdById && createdById !== me.id) throw forbidden('Only the author, a manager or an admin can change this template');
+}
 
 const templateBody = z.object({
   name: z.string().trim().min(1).max(120),
@@ -49,7 +54,7 @@ router.patch('/:id', async (req, res) => {
   const me = currentUser(req);
   const { id } = parse(idParam, req.params);
   const existing = await load(me.workspaceId, id);
-  assertCanEdit(me, existing.createdById, 'template');
+  assertCanEditTemplate(me, existing.createdById);
   const body = parse(templateBody.partial(), req.body);
   res.json(await prisma.emailTemplate.update({ where: { id }, data: body, include }));
 });
@@ -58,7 +63,7 @@ router.delete('/:id', async (req, res) => {
   const me = currentUser(req);
   const { id } = parse(idParam, req.params);
   const existing = await load(me.workspaceId, id);
-  assertCanEdit(me, existing.createdById, 'template');
+  assertCanEditTemplate(me, existing.createdById);
   await prisma.emailTemplate.delete({ where: { id } });
   res.status(204).end();
 });

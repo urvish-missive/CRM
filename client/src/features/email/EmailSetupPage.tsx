@@ -57,7 +57,7 @@ export default function EmailSetupPage() {
 // ---------------- Sending accounts ----------------
 
 function Senders() {
-  const { canEdit, user } = usePermissions();
+  const { isAdmin, user } = usePermissions();
   const { data: senders = [], isLoading } = useGetSendersQuery();
   const [editing, setEditing] = useState<SenderAccount | null | 'new'>(null);
   const [testing, setTesting] = useState<SenderAccount | null>(null);
@@ -68,7 +68,8 @@ function Senders() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-slate-500">
-          Connect each rep's own mailbox so replies go to them. Most providers need an "app password", not your normal password.
+          {isAdmin ? "You see every mailbox in the team. Everyone else sees only their own." : 'Only you and your admins can see the mailboxes you connect.'} Most providers need an
+          "app password", not your normal password.
         </p>
         <button className="btn-primary" onClick={() => setEditing('new')}>
           <Plus className="h-4 w-4" /> Connect mailbox
@@ -129,32 +130,30 @@ function Senders() {
               <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100">
                 <div className="h-full rounded-full bg-brand-600" style={{ width: `${Math.min(100, (s.sentToday / s.dailyLimit) * 100)}%` }} />
               </div>
-              <MailboxReplies sender={s} editable={canEdit(s.ownerId)} />
-              {canEdit(s.ownerId) && (
-                <div className="mt-4 flex gap-2">
-                  <button className="btn-secondary btn-sm" onClick={() => setTesting(s)}>
-                    <Send className="h-4 w-4" /> Test
-                  </button>
-                  <button className="btn-secondary btn-sm" onClick={() => setEditing(s)}>
-                    <Pencil className="h-4 w-4" /> Edit
-                  </button>
-                  <button
-                    className="btn-ghost btn-sm ml-auto"
-                    aria-label="Remove mailbox"
-                    onClick={async () => {
-                      if (!(await confirmDialog({ title: `Remove ${s.label}?`, message: 'Campaigns using it will need another mailbox.', confirmLabel: 'Remove' }))) return;
-                      try {
-                        await remove(s.id).unwrap();
-                        toast.success('Mailbox removed');
-                      } catch (err) {
-                        toast.error(getErrorMessage(err));
-                      }
-                    }}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              )}
+              <MailboxReplies sender={s} editable />
+              <div className="mt-4 flex gap-2">
+                <button className="btn-secondary btn-sm" onClick={() => setTesting(s)}>
+                  <Send className="h-4 w-4" /> Test
+                </button>
+                <button className="btn-secondary btn-sm" onClick={() => setEditing(s)}>
+                  <Pencil className="h-4 w-4" /> Edit
+                </button>
+                <button
+                  className="btn-ghost btn-sm ml-auto"
+                  aria-label="Remove mailbox"
+                  onClick={async () => {
+                    if (!(await confirmDialog({ title: `Remove ${s.label}?`, message: 'Campaigns using it will need another mailbox.', confirmLabel: 'Remove' }))) return;
+                    try {
+                      await remove(s.id).unwrap();
+                      toast.success('Mailbox removed');
+                    } catch (err) {
+                      toast.error(getErrorMessage(err));
+                    }
+                  }}
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
             </div>
           ))}
         </div>
@@ -337,7 +336,7 @@ function TestSenderModal({ sender, defaultTo, onClose }: { sender: SenderAccount
 // ---------------- Templates ----------------
 
 function Templates() {
-  const { canEdit } = usePermissions();
+  const { canEditTemplate } = usePermissions();
   const { data: templates = [], isLoading } = useGetTemplatesQuery({ channel: 'EMAIL' });
   const [editing, setEditing] = useState<MessageTemplate | null | 'new'>(null);
   const [seed, setSeed] = useState<LibraryTemplate | null>(null);
@@ -426,7 +425,7 @@ function Templates() {
               <p className="mt-2 line-clamp-4 flex-1 whitespace-pre-line text-sm text-slate-600">{t.body}</p>
               <div className="mt-3 flex items-center gap-2 text-xs text-slate-400">
                 {t.createdBy?.name} · {formatDate(t.updatedAt, false)}
-                {canEdit(t.createdById) && (
+                {canEditTemplate(t.createdById) && (
                   <span className="ml-auto flex gap-1">
                     <button className="btn-ghost btn-sm" onClick={() => setEditing(t)} aria-label="Edit template">
                       <Pencil className="h-4 w-4" />

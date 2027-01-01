@@ -8,10 +8,10 @@ import { idParam, optionalId, optionalText, pageMeta, paginate, paginationQuery,
 import { normalizeLinkedInUrl } from '../../lib/linkedin.js';
 import { lookupLinkedIn } from '../../services/linkedin-lookup.js';
 import { badRequest, notFound } from '../../lib/errors.js';
-import { assertCanEdit, assertLinks, canEditOwned, resolveOwner, userSummary } from '../../lib/access.js';
+import { assertCanEdit, assertLinks, canEditOwned, moveFollowUps, ownRecords, resolveOwner, userSummary, visibleCompanies } from '../../lib/access.js';
 import { leadEvent } from '../../services/automations.js';
 import { scoreLeads } from '../../services/lead-score.js';
-import { currentUser } from '../../middleware/auth.js';
+import { currentUser, type AuthUser } from '../../middleware/auth.js';
 
 const router = Router();
 
@@ -111,7 +111,7 @@ router.get('/', async (req, res) => {
   const me = currentUser(req);
   const q = parse(listQuery, req.query);
   const where: Prisma.ContactWhereInput = {
-    workspaceId: me.workspaceId,
+    AND: ownRecords(me),
     ...(q.lifecycle && { lifecycle: q.lifecycle }),
     ...(q.ownerId && { ownerId: q.ownerId === 'none' ? null : q.ownerId }),
     ...(q.companyId && { companyId: q.companyId }),
@@ -158,7 +158,7 @@ router.get('/options', async (req, res) => {
   );
   const rows = await prisma.contact.findMany({
     where: {
-      workspaceId: me.workspaceId,
+      ...ownRecords(me),
       ...(companyId && { companyId }),
       ...(search && {
         OR: [{ firstName: { contains: search } }, { lastName: { contains: search } }, { email: { contains: search } }],
@@ -176,7 +176,7 @@ router.get('/sources', async (req, res) => {
   const me = currentUser(req);
   const rows = await prisma.contact.groupBy({
     by: ['source'],
-    where: { workspaceId: me.workspaceId, source: { not: null } },
+    where: { ...ownRecords(me), source: { not: null } },
     orderBy: { source: 'asc' },
   });
   res.json(rows.map((r) => r.source).filter(Boolean));
@@ -187,14 +187,14 @@ router.get('/countries', async (req, res) => {
   const me = currentUser(req);
   const rows = await prisma.company.groupBy({
     by: ['country'],
-    where: { workspaceId: me.workspaceId, country: { not: null }, contacts: { some: {} } },
+    where: { workspaceId: me.workspaceId, country: { not: null }, contacts: { some: ownRecords(me) } },
     orderBy: { country: 'asc' },
   });
   res.json(rows.map((r) => r.country).filter(Boolean));
 });
 
-async function getContact(workspaceId: string, id: string) {
-  const contact = await prisma.contact.findFirst({ where: { id, workspaceId }, include: contactInclude });
+async function getContact(me: AuthUser, id: string) {
+  const contact = await prisma.contact.findFirst({ where: { id, ...ownRecords(me) }, include: contactInclude });
   if (!contact) throw notFound('Contact');
   return contact;
 }
@@ -206,12 +206,15 @@ router.get('/lookup-linkedin', async (req, res) => {
   const profile = normalizeLinkedInUrl(url);
   if (!profile) throw badRequest('That is not a LinkedIn profile link. It should look like linkedin.com/in/jane-doe');
 
-  const existing = await prisma.contact.findFirst({
+  const matches = await prisma.contact.findMany({
     where: { workspaceId: me.workspaceId, linkedinUrl: profile },
-    select: { id: true, firstName: true, lastName: true },
+    select: { id: true, firstName: true, lastName: true, ownerId: true },
+    orderBy: { createdAt: 'asc' },
   });
-  if (existing) {
-    res.json({ linkedinUrl: profile, existing, result: null });
+  const mine = matches.find((c) => canEditOwned(me, c.ownerId));
+  if (matches.length) {
+    // Someone else's contact: say that it exists, not who it is.
+    res.json({ linkedinUrl: profile, existing: mine ? { id: mine.id, firstName: mine.firstName, lastName: mine.lastName } : null, taken: !mine, result: null });
     return;
   }
 
@@ -220,7 +223,7 @@ router.get('/lookup-linkedin', async (req, res) => {
   if (result.company) {
     const match = await prisma.company.findFirst({
       where: {
-        workspaceId: me.workspaceId,
+        AND: visibleCompanies(me),
         OR: [{ name: result.company.name }, ...(result.company.domain ? [{ domain: result.company.domain }] : [])],
       },
       select: { id: true, name: true },
@@ -233,14 +236,14 @@ router.get('/lookup-linkedin', async (req, res) => {
 router.get('/:id', async (req, res) => {
   const me = currentUser(req);
   const { id } = parse(idParam, req.params);
-  const contact = await getContact(me.workspaceId, id);
+  const contact = await getContact(me, id);
   res.json({ ...serialize(contact), score: (await scoreLeads(me.workspaceId, [contact])).get(id) });
 });
 
 router.post('/', async (req, res) => {
   const me = currentUser(req);
   const body = parse(contactBody, req.body);
-  await assertLinks(me.workspaceId, { companyId: body.companyId });
+  await assertLinks(me, { companyId: body.companyId });
   const ownerId = (await resolveOwner(me, body.ownerId)) ?? me.id;
   const contact = await prisma.contact.create({
     data: { ...body, ownerId, workspaceId: me.workspaceId },
@@ -254,11 +257,12 @@ router.patch('/:id', async (req, res) => {
   const me = currentUser(req);
   const { id } = parse(idParam, req.params);
   const body = parse(contactBody.partial(), req.body);
-  const current = await getContact(me.workspaceId, id);
+  const current = await getContact(me, id);
   assertCanEdit(me, current.ownerId, 'contact');
-  await assertLinks(me.workspaceId, { companyId: body.companyId });
+  await assertLinks(me, { companyId: body.companyId });
   const ownerId = await resolveOwner(me, body.ownerId);
   const contact = await prisma.contact.update({ where: { id }, data: { ...body, ownerId }, include: contactInclude });
+  await moveFollowUps([id], current.ownerId, ownerId);
   if (contact.lifecycle !== current.lifecycle) void leadEvent('STAGE_CHANGED', me.workspaceId, id);
   if (contact.linkedinStatus === 'CONNECTED' && current.linkedinStatus !== 'CONNECTED') void leadEvent('LINKEDIN_CONNECTED', me.workspaceId, id);
   res.json(serialize(contact));
@@ -267,7 +271,7 @@ router.patch('/:id', async (req, res) => {
 router.delete('/:id', async (req, res) => {
   const me = currentUser(req);
   const { id } = parse(idParam, req.params);
-  const current = await getContact(me.workspaceId, id);
+  const current = await getContact(me, id);
   assertCanEdit(me, current.ownerId, 'contact');
   await prisma.contact.delete({ where: { id } });
   res.status(204).end();
@@ -283,16 +287,16 @@ const bulkBody = z.discriminatedUnion('action', [
   z.object({ action: z.literal('setOwner'), ids: z.array(z.string()).min(1).max(1000), ownerId: z.string().nullable() }),
 ]);
 
-/** Bulk actions apply only to the selected contacts the caller is allowed to edit. */
+/** Bulk actions apply only to the selected contacts that are the caller's own (admins: any). */
 router.post('/bulk', async (req, res) => {
   const me = currentUser(req);
   const body = parse(bulkBody, req.body);
   const found = await prisma.contact.findMany({
-    where: { workspaceId: me.workspaceId, id: { in: body.ids } },
+    where: { ...ownRecords(me), id: { in: body.ids } },
     select: { id: true, ownerId: true, lifecycle: true },
   });
-  const ids = found.filter((c) => canEditOwned(me, c.ownerId)).map((c) => c.id);
-  const skipped = found.length - ids.length;
+  const ids = found.map((c) => c.id);
+  const skipped = body.ids.length - ids.length;
   let affected = 0;
 
   switch (body.action) {
@@ -301,11 +305,12 @@ router.post('/bulk', async (req, res) => {
       break;
     case 'setLifecycle':
       affected = (await prisma.contact.updateMany({ where: { id: { in: ids } }, data: { lifecycle: body.lifecycle } })).count;
-      void leadEvent('STAGE_CHANGED', me.workspaceId, found.filter((c) => ids.includes(c.id) && c.lifecycle !== body.lifecycle).map((c) => c.id));
+      void leadEvent('STAGE_CHANGED', me.workspaceId, found.filter((c) => c.lifecycle !== body.lifecycle).map((c) => c.id));
       break;
     case 'setOwner': {
       const ownerId = await resolveOwner(me, body.ownerId);
       affected = (await prisma.contact.updateMany({ where: { id: { in: ids } }, data: { ownerId } })).count;
+      for (const from of new Set(found.map((c) => c.ownerId))) await moveFollowUps(found.filter((c) => c.ownerId === from).map((c) => c.id), from, ownerId);
       break;
     }
   }

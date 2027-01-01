@@ -76,7 +76,7 @@ function useCampaignActions() {
   const [pauseCampaign] = usePauseCampaignMutation();
   const [deleteCampaign] = useDeleteCampaignMutation();
   const [createCampaign] = useCreateCampaignMutation();
-  const { canEdit } = usePermissions();
+  const { canUseMailbox } = usePermissions();
   const [busyId, setBusyId] = useState<string | null>(null);
 
   /** Runs one action and reports how it went; true when it worked. */
@@ -124,7 +124,7 @@ function useCampaignActions() {
         createCampaign({
           name: `Copy of ${c.name}`.slice(0, 150),
           // A teammate's mailbox can't be used for your own copy.
-          senderId: c.sender?.active && canEdit(c.sender.ownerId) ? c.senderId : null,
+          senderId: c.sender?.active && canUseMailbox(c.sender.ownerId) ? c.senderId : null,
           aiBrief: c.aiBrief,
           sendDays: c.sendDays,
           sendFrom: c.sendFrom,
@@ -143,7 +143,7 @@ function useCampaignActions() {
 function CampaignList({ onOpen }: { onOpen: (id: string) => void }) {
   const { data: campaigns = [], isLoading } = useGetCampaignsQuery(undefined, { pollingInterval: 30_000 });
   const [creating, setCreating] = useState(false);
-  const { canEdit } = usePermissions();
+  const { canEdit, canUseMailbox } = usePermissions();
   const { start, pause, remove, duplicate, busyId } = useCampaignActions();
   return (
     <div className="page-fill">
@@ -210,7 +210,7 @@ function CampaignList({ onOpen }: { onOpen: (id: string) => void }) {
                     <td className="sticky right-0 cursor-default bg-white shadow-[inset_1px_0_0_#f1f5f9]" onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center justify-end gap-1">
                         {busyId === c.id && <Spinner />}
-                        {canEdit(c.ownerId) && (c.status === 'DRAFT' || c.status === 'PAUSED') && (
+                        {canEdit(c.ownerId) && (!c.sender || canUseMailbox(c.sender.ownerId)) && (c.status === 'DRAFT' || c.status === 'PAUSED') && (
                           <button
                             className="btn-ghost btn-sm text-emerald-700 hover:bg-emerald-50"
                             disabled={busyId !== null}
@@ -288,16 +288,17 @@ const starterSteps: StepDraft[] = [
 function NewCampaignModal({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
   const [name, setName] = useState('');
   const [sequence, setSequence] = useState('cold-4');
+  const { user } = usePermissions();
   const { data: senders = [] } = useGetSendersQuery();
-  const { canEdit } = usePermissions();
-  const mine = senders.filter((s) => s.active && canEdit(s.ownerId));
+  const mine = senders.filter((s) => s.active);
   const [create, { isLoading }] = useCreateCampaignMutation();
   const submit = async () => {
     try {
       const steps = sequenceLibrary.find((q) => q.key === sequence)?.steps ?? starterSteps;
       const c = await create({
         name: name.trim(),
-        senderId: mine[0]?.id ?? null,
+        // Your own mailbox before a shared one or a teammate's.
+        senderId: (mine.find((s) => s.ownerId === user?.id) ?? mine.find((s) => !s.ownerId) ?? mine[0])?.id ?? null,
         steps,
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
       }).unwrap();
@@ -365,13 +366,14 @@ function CampaignView({ id, onBack }: { id: string; onBack: () => void }) {
   const [pageSize, setPageSize] = usePageSize();
   const [status, setStatus] = useState<EnrollmentStatus | ''>('');
   const { data: c, isLoading, error } = useGetCampaignQuery({ id, page, pageSize, status }, { pollingInterval: 20_000 });
-  const { canEdit } = usePermissions();
+  const { canEdit, canUseMailbox } = usePermissions();
   const { start, pause, remove, busyId } = useCampaignActions();
   const [adding, setAdding] = useState(false);
 
   if (isLoading) return <PageLoader />;
   if (error || !c) return <p className="card p-6 text-sm text-red-600">{getErrorMessage(error, 'Campaign not found')}</p>;
   const editable = canEdit(c.ownerId);
+  const mailboxOk = !c.sender || canUseMailbox(c.sender.ownerId);
   const s = c.stats;
 
   return (
@@ -392,12 +394,12 @@ function CampaignView({ id, onBack }: { id: string; onBack: () => void }) {
         </div>
         {editable && (
           <div className="flex flex-wrap gap-2">
-            {c.status !== 'COMPLETED' && (
+            {mailboxOk && c.status !== 'COMPLETED' && (
               <button className="btn-secondary" onClick={() => setAdding(true)}>
                 <UserPlus className="h-4 w-4" /> Add contacts
               </button>
             )}
-            {(c.status === 'DRAFT' || c.status === 'PAUSED') && (
+            {mailboxOk && (c.status === 'DRAFT' || c.status === 'PAUSED') && (
               <button className="btn-primary" disabled={busyId === c.id} onClick={() => void start(c)}>
                 {busyId === c.id ? <Spinner /> : <Play className="h-4 w-4" />} {c.status === 'DRAFT' ? 'Start' : 'Resume'}
               </button>
@@ -438,6 +440,7 @@ function CampaignView({ id, onBack }: { id: string; onBack: () => void }) {
           <Enrollments
             campaign={c}
             editable={editable}
+            canAdd={editable && mailboxOk}
             status={status}
             setStatus={(v) => {
               setStatus(v);
@@ -459,7 +462,7 @@ function CampaignView({ id, onBack }: { id: string; onBack: () => void }) {
 }
 
 function CampaignEditor({ campaign, editable }: { campaign: CampaignDetail; editable: boolean }) {
-  const { canEdit } = usePermissions();
+  const { canUseMailbox } = usePermissions();
   const { data: senders = [] } = useGetSendersQuery();
   const { data: templates = [] } = useGetTemplatesQuery();
   const [name, setName] = useState(campaign.name);
@@ -480,7 +483,8 @@ function CampaignEditor({ campaign, editable }: { campaign: CampaignDetail; edit
   const [showPreviews, setShowPreviews] = useState(true);
   const running = campaign.status === 'ACTIVE';
   const stepsLocked = !editable || running || campaign.status === 'COMPLETED';
-  const usable = senders.filter((s) => canEdit(s.ownerId) || s.id === campaign.senderId);
+  // The list holds only mailboxes you may use; the campaign's own may be a teammate's.
+  const foreign = campaign.sender && !canUseMailbox(campaign.sender.ownerId) ? campaign.sender : null;
   const usesAi = steps.some((s) => s.aiPersonalize);
   // Previews use the campaign's first contact, or a made-up person while it has none.
   const person = campaign.enrollments.data[0]?.contact ?? SAMPLE_PERSON;
@@ -549,10 +553,21 @@ function CampaignEditor({ campaign, editable }: { campaign: CampaignDetail; edit
         <Field label="Campaign name" htmlFor="ce-name">
           <input id="ce-name" className="input" value={name} disabled={!editable} onChange={(e) => setName(e.target.value)} />
         </Field>
-        <Field label="Send emails from" htmlFor="ce-sender" hint={usable.length ? undefined : 'Connect a mailbox in Email setup first.'}>
+        <Field label="Send emails from" htmlFor="ce-sender" hint={
+            foreign && senderId === foreign.id
+              ? "A teammate's mailbox. To change or start this campaign, choose your own."
+              : senders.length
+                ? undefined
+                : 'Connect a mailbox in Email setup first.'
+          }>
           <select id="ce-sender" className="input" value={senderId} disabled={!editable} onChange={(e) => setSenderId(e.target.value)}>
             <option value="">Choose a mailbox…</option>
-            {usable.map((s) => (
+            {foreign && (
+              <option value={foreign.id} disabled>
+                {foreign.fromEmail} (teammate's mailbox)
+              </option>
+            )}
+            {senders.map((s) => (
               <option key={s.id} value={s.id} disabled={!s.active}>
                 {s.label} ({s.fromEmail}){!s.active ? ' – off' : ''}
               </option>
@@ -821,6 +836,7 @@ function PreviewModal({
 function Enrollments({
   campaign,
   editable,
+  canAdd,
   status,
   setStatus,
   onPage,
@@ -830,6 +846,7 @@ function Enrollments({
 }: {
   campaign: CampaignDetail;
   editable: boolean;
+  canAdd: boolean;
   status: EnrollmentStatus | '';
   setStatus: (s: EnrollmentStatus | '') => void;
   onPage: (p: number) => void;
@@ -837,6 +854,7 @@ function Enrollments({
   onPageSize: (size: number) => void;
   onAdd: () => void;
 }) {
+  const { canEdit } = usePermissions();
   const [setEnrollment] = useSetEnrollmentStatusMutation();
   const [remove] = useRemoveEnrollmentMutation();
   const { data, meta } = campaign.enrollments;
@@ -867,7 +885,7 @@ function Enrollments({
           title={status ? 'No contacts with this status' : 'No contacts yet'}
           description={status ? undefined : 'Add contacts here, or tick them on the Contacts page and choose "Add to email campaign".'}
           action={
-            !status && editable && campaign.status !== 'COMPLETED' ? (
+            !status && canAdd && campaign.status !== 'COMPLETED' ? (
               <button className="btn-primary" onClick={onAdd}>
                 <UserPlus className="h-4 w-4" /> Add contacts
               </button>
@@ -881,9 +899,14 @@ function Enrollments({
               <li key={e.id} className="p-3 text-sm">
                 <div className="flex items-start gap-2">
                   <div className="min-w-0 flex-1">
-                    <Link to={`/contacts/${e.contact.id}`} className="font-medium text-slate-900 hover:underline">
-                      {personName(e.contact)}
-                    </Link>
+                    {/* Someone assigned to a teammate after they were added stays in the campaign, without their page */}
+                    {canEdit(e.contact.ownerId) ? (
+                      <Link to={`/contacts/${e.contact.id}`} className="font-medium text-slate-900 hover:underline">
+                        {personName(e.contact)}
+                      </Link>
+                    ) : (
+                      <span className="font-medium text-slate-900">{personName(e.contact)}</span>
+                    )}
                     <p className="truncate text-xs text-slate-500">
                       {[e.contact.email ?? 'no email', e.contact.company?.name].filter(Boolean).join(' · ')}
                     </p>
