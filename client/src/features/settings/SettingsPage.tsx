@@ -8,6 +8,7 @@ import { useAppSelector } from '@/app/hooks';
 import { selectWorkspace } from '@/features/auth/authSlice';
 import { useUpdateProfileMutation } from '@/features/auth/authApi';
 import { getErrorMessage } from '@/lib/utils';
+import { DeleteAccountSection } from './DeleteAccountSection';
 import { WebsiteFormsSection } from './WebsiteFormsSection';
 import {
   useGetSampleDataQuery,
@@ -26,6 +27,7 @@ export default function SettingsPage() {
         {isAdmin && <WorkspaceSection />}
         {isAdmin && <WebsiteFormsSection Section={Section} />}
         {isAdmin && <DataSection />}
+        <DeleteAccountSection Section={Section} />
       </div>
     </div>
   );

@@ -10,6 +10,18 @@ const storeCredentials = async (
   dispatch(credentialsReceived(data));
 };
 
+/** What deleting the signed-in account would remove. */
+export interface AccountDeletionInfo {
+  /** Nobody else can sign in, so the whole workspace goes too. */
+  deletesWorkspace: boolean;
+  needsAnotherAdmin: boolean;
+  teammates: number;
+  contacts: number;
+  companies: number;
+  campaigns: number;
+  mailboxes: number;
+}
+
 export const authApi = api.injectEndpoints({
   endpoints: (build) => ({
     login: build.mutation<AuthResponse, { email: string; password: string }>({
@@ -39,6 +51,13 @@ export const authApi = api.injectEndpoints({
         }
       },
     }),
+    getAccountDeletion: build.query<AccountDeletionInfo, void>({
+      query: () => '/auth/me/deletion',
+      keepUnusedDataFor: 0,
+    }),
+    deleteAccount: build.mutation<void, { password: string; deletesWorkspace: boolean }>({
+      query: (body) => ({ url: '/auth/me/delete', method: 'POST', body }),
+    }),
     updateProfile: build.mutation<Session, { name?: string; email?: string; currentPassword?: string; newPassword?: string }>({
       query: (body) => ({ url: '/auth/me', method: 'PATCH', body }),
       invalidatesTags: ['Team'],
@@ -57,4 +76,6 @@ export const {
   useAcceptInviteMutation,
   useMeQuery,
   useUpdateProfileMutation,
+  useGetAccountDeletionQuery,
+  useDeleteAccountMutation,
 } = authApi;

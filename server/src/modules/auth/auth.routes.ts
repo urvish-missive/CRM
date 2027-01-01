@@ -6,6 +6,7 @@ import { prisma } from '../../lib/prisma.js';
 import { parse } from '../../lib/validate.js';
 import { AppError, conflict, notFound } from '../../lib/errors.js';
 import { currentUser, requireAuth, signToken } from '../../middleware/auth.js';
+import { accountDeletionInfo, deleteAccount } from '../../services/account.js';
 import { createDefaultStages } from '../../services/workspace.js';
 import { findValidInvite } from '../team/invites.js';
 
@@ -147,6 +148,23 @@ router.patch('/me', requireAuth, async (req, res) => {
   const passwordHash = body.newPassword ? await bcrypt.hash(body.newPassword, 12) : undefined;
   await prisma.user.update({ where: { id: me.id }, data: { name: body.name, email: newEmail, passwordHash } });
   res.json(await sessionPayload(me.id));
+});
+
+/** What "Delete account" would remove, to show before asking for the password. */
+router.get('/me/deletion', requireAuth, async (req, res) => {
+  res.json(await accountDeletionInfo(currentUser(req)));
+});
+
+const deleteSchema = z.object({ password: z.string().min(1, 'Enter your password').max(200), deletesWorkspace: z.boolean() });
+
+/** Delete my account for good. POST, because some proxies drop the body of a DELETE request. */
+router.post('/me/delete', authLimiter, requireAuth, async (req, res) => {
+  const me = currentUser(req);
+  const body = parse(deleteSchema, req.body);
+  const { passwordHash } = await prisma.user.findUniqueOrThrow({ where: { id: me.id }, select: { passwordHash: true } });
+  if (!(await bcrypt.compare(body.password, passwordHash))) throw new AppError(422, 'Password is incorrect', 'VALIDATION_ERROR');
+  await deleteAccount(me, body.deletesWorkspace);
+  res.status(204).end();
 });
 
 export default router;
