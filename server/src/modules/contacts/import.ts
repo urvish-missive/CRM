@@ -8,7 +8,7 @@ import { guessCountry } from '../../lib/country.js';
 import type { AuthUser } from '../../middleware/auth.js';
 import { badRequest } from '../../lib/errors.js';
 import { normalizeLinkedInUrl } from '../../lib/linkedin.js';
-import { prisma } from '../../lib/prisma.js';
+import { ImportStore } from './import-store.js';
 
 /**
  * Contact import from CSV or Excel (.xlsx, every sheet). Built for real prospect lists: it recognises common column
@@ -195,15 +195,14 @@ export async function importContacts(
 
   const errors: ImportResult['errors'] = [];
   const warnings: ImportResult['warnings'] = [];
-  const companyIds = new Map<string, string>();
+  const historySubject = (t: Table) => `Outreach history from ${t.sheet ?? 'import'}`.slice(0, 200);
+  const store = await ImportStore.load(me.workspaceId, me.id, tables.map(historySubject));
   let created = 0;
   let updated = 0;
   let companiesOnly = 0;
 
   type CompanyInfo = { website?: string; industry?: string; size?: string; city?: string; country?: string };
-  async function companyIdFor(name: string, info: CompanyInfo) {
-    const clean = name.slice(0, 150);
-    const key = clean.toLowerCase();
+  function companyIdFor(name: string, info: CompanyInfo) {
     const domain = info.website ? domainOf(info.website) : null;
     const details = {
       domain,
@@ -212,22 +211,11 @@ export async function importContacts(
       city: info.city?.slice(0, 100) || null,
       country: info.country?.slice(0, 100) || null,
     };
-    const existing = companyIds.has(key)
-      ? await prisma.company.findUnique({ where: { id: companyIds.get(key)! } })
-      : await prisma.company.findFirst({ where: { workspaceId: me.workspaceId, name: clean } });
-    if (existing) {
-      // Only fill in what the company is missing.
-      const fill = Object.fromEntries(Object.entries(details).filter(([k, v]) => v && !existing[k as keyof typeof existing]));
-      if (Object.keys(fill).length) await prisma.company.update({ where: { id: existing.id }, data: fill });
-      companyIds.set(key, existing.id);
-      return existing.id;
-    }
-    const createdCompany = await prisma.company.create({
-      data: { workspaceId: me.workspaceId, name: clean, ownerId: me.id, ...details },
-      select: { id: true },
-    });
-    companyIds.set(key, createdCompany.id);
-    return createdCompany.id;
+    const existing = store.company(name.slice(0, 150));
+    if (!existing) return store.addCompany({ name: name.slice(0, 150), ...details }).id;
+    // Only fill in what the company is missing.
+    for (const k of Object.keys(details) as (keyof typeof details)[]) existing[k] ||= details[k];
+    return existing.id;
   }
 
   // Judged over the whole file: a sheet can hold only ambiguous dates
@@ -305,7 +293,7 @@ export async function importContacts(
       const hasPerson = Boolean(firstName || mail || linkedinUrl);
       if (!hasPerson) {
         if (companyName) {
-          await companyIdFor(companyName, companyInfo);
+          companyIdFor(companyName, companyInfo);
           companiesOnly++;
         } else {
           errors.push({ row: where, message: 'No name, email, LinkedIn profile or company' });
@@ -355,20 +343,14 @@ export async function importContacts(
         jobTitle: r.jobTitle?.slice(0, 120) || undefined,
         source: (r.source || table.sheet || '').slice(0, 100) || undefined,
         linkedinUrl: linkedinUrl ?? undefined,
-        companyId: companyName ? await companyIdFor(companyName, companyInfo) : undefined,
+        companyId: companyName ? companyIdFor(companyName, companyInfo) : undefined,
       };
 
       // Same person: same email, else same LinkedIn profile, else same name at the same company.
-      const select = { id: true, ownerId: true, email: true, notes: true, lifecycle: true, linkedinStatus: true, createdAt: true } as const;
       const existing =
-        (mail ? await prisma.contact.findFirst({ where: { workspaceId: me.workspaceId, email: mail }, select }) : null) ??
-        (linkedinUrl ? await prisma.contact.findFirst({ where: { workspaceId: me.workspaceId, linkedinUrl }, select }) : null) ??
-        (!mail && !linkedinUrl && data.companyId
-          ? await prisma.contact.findFirst({
-              where: { workspaceId: me.workspaceId, firstName: data.firstName, lastName: data.lastName, companyId: data.companyId },
-              select,
-            })
-          : null);
+        (mail ? store.contactByEmail(mail) : undefined) ??
+        (linkedinUrl ? store.contactByLinkedIn(linkedinUrl) : undefined) ??
+        (!mail && !linkedinUrl && data.companyId ? store.contactByName(data.firstName, data.lastName, data.companyId) : undefined);
 
       let contactId: string;
       if (existing) {
@@ -376,58 +358,51 @@ export async function importContacts(
           errors.push({ row: where, message: `${mail ?? linkedinUrl ?? data.firstName} belongs to another rep and was left unchanged` });
           continue;
         }
-        await prisma.contact.update({
-          where: { id: existing.id },
-          data: {
-            ...data,
-            // Never overwrite an email, never move a LinkedIn status or stage backwards, append new notes.
-            ...(!existing.email && mail && { email: mail }),
-            // First time they were listed counts as the day they were added
-            ...(addedAt && addedAt < existing.createdAt && { createdAt: addedAt }),
-            ...(liStatus && statusRank[liStatus] > statusRank[existing.linkedinStatus] && { linkedinStatus: liStatus }),
-            ...(lifecycle && (stageGiven || existing.lifecycle === 'NEW_LEAD') && { lifecycle }),
-            ...(doNotContact && { doNotContact: true }),
-            ...(noteText && !existing.notes?.includes(noteText) && { notes: existing.notes ? `${existing.notes}\n\n${noteText}` : noteText }),
-          },
+        store.updateContact(existing, {
+          ...data,
+          // Never overwrite an email, never move a LinkedIn status or stage backwards, append new notes.
+          ...(!existing.email && mail && { email: mail }),
+          // First time they were listed counts as the day they were added
+          ...(addedAt && addedAt < existing.createdAt && { createdAt: addedAt }),
+          ...(liStatus && statusRank[liStatus] > statusRank[existing.linkedinStatus] && { linkedinStatus: liStatus }),
+          ...(lifecycle && (stageGiven || existing.lifecycle === 'NEW_LEAD') && { lifecycle }),
+          ...(doNotContact && { doNotContact: true }),
+          ...(noteText && !existing.notes?.includes(noteText) && { notes: existing.notes ? `${existing.notes}\n\n${noteText}` : noteText }),
         });
         contactId = existing.id;
         updated++;
       } else {
-        const c = await prisma.contact.create({
-          data: {
-            ...data,
-            email: mail,
-            notes: noteText,
-            ...(addedAt && { createdAt: addedAt }),
-            lifecycle,
-            linkedinStatus: liStatus ?? 'NONE',
-            doNotContact,
-            workspaceId: me.workspaceId,
-            ownerId: me.id,
-          },
-          select: { id: true },
-        });
-        contactId = c.id;
+        contactId = store.addContact({
+          ...data,
+          phone: data.phone ?? null,
+          jobTitle: data.jobTitle ?? null,
+          source: data.source ?? null,
+          linkedinUrl,
+          companyId: data.companyId ?? null,
+          email: mail,
+          notes: noteText ?? null,
+          createdAt: addedAt ?? new Date(),
+          lifecycle: lifecycle ?? 'NEW_LEAD',
+          linkedinStatus: liStatus ?? 'NONE',
+          doNotContact,
+          ownerId: me.id,
+        }).id;
         created++;
       }
 
       // Keep the sheet's outreach history on the contact's timeline (once, however often the file is imported).
       if (history.length) {
         const body = history.join('\n');
-        const subject = `Outreach history from ${table.sheet ?? 'import'}`.slice(0, 200);
-        const earlier = await prisma.activity.findMany({ where: { contactId, type: 'NOTE', subject }, select: { id: true, body: true } });
+        const subject = historySubject(table);
+        const earlier = store.historyFor(contactId, subject);
         // The same entry, or an older one that this row only adds lines to
-        const same = earlier.find((a) => a.body === body) ?? earlier.find((a) => a.body?.split('\n').every((l) => history.includes(l)));
-        if (same) {
-          if (same.body !== body) await prisma.activity.update({ where: { id: same.id }, data: { body } });
-        } else {
-          await prisma.activity.create({
-            data: { workspaceId: me.workspaceId, authorId: me.id, type: 'NOTE', subject, body, contactId, completedAt: new Date() },
-          });
-        }
+        const same = earlier.find((a) => a.body === body) ?? earlier.find((a) => a.body.split('\n').every((l) => history.includes(l)));
+        if (same) same.body = body;
+        else store.addHistory({ contactId, subject, body });
       }
     }
   }
+  await store.save();
 
   return {
     total,
