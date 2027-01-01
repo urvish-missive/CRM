@@ -120,6 +120,14 @@ built web app and runs the campaign sender. Run a single instance of the app.
   saved as pending runs and carried out by the background worker, so `WORKER_ENABLED` must be on. Managers and admins edit rules.
   Changes made by a rule don't trigger other rules, and file imports don't count as new leads.
 
+## Going live (Hostinger)
+
+This is a Node.js app, not a folder of files to upload: in hPanel choose **Websites → Create site → Web App**, connect the GitHub
+repository and use branch `main`, root folder `./`, build command `npm run build`, entry file `server/dist/index.js`. One app serves both
+the API and the website. Set the values of `server/.env` as environment variables, with `NODE_ENV=production`, and `CLIENT_URL` and
+`PUBLIC_API_URL` both the public https address. Keep `ENCRYPTION_KEY` the same, or saved mailbox passwords can no longer be read.
+Never go live with a demo login: its password is in this repository.
+
 ## Email replies and notifications
 
 Every campaign email is also a note on the contact (campaign, step, mailbox, text), and so is one that could not be sent.
