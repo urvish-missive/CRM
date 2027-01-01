@@ -25,6 +25,13 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
     }
   }
 
+  // Table or column missing: the database was never set up, or is older than this version of the app.
+  if (err instanceof Prisma.PrismaClientKnownRequestError && (err.code === 'P2021' || err.code === 'P2022')) {
+    logger.error({ err, path: req.path }, 'Database tables are missing or out of date');
+    res.status(503).json({ error: { code: 'DATABASE_NOT_READY', message: 'The database is not set up yet. Try again in a minute.' } });
+    return;
+  }
+
   if (err instanceof multer.MulterError) {
     res.status(400).json({ error: { code: 'UPLOAD_ERROR', message: err.message } });
     return;

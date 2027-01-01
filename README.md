@@ -126,6 +126,8 @@ This is a Node.js app, not a folder of files to upload: in hPanel choose **Websi
 repository and use branch `main`, root folder `./`, build command `npm run build`, entry file `server/dist/index.js`. One app serves both
 the API and the website. If no build command is offered, leave it on None: without a `server/.env` file, `npm install` builds the app. Set the values of `server/.env` as environment variables, with `NODE_ENV=production`, and `CLIENT_URL` and
 `PUBLIC_API_URL` both the public https address. Keep `ENCRYPTION_KEY` the same, or saved mailbox passwords can no longer be read.
+When it starts, the live app creates or updates its own tables, so a new, empty database needs no extra step. Your computer can use
+another database: that one is set in `server/.env` and updated with `npm run db:deploy`.
 Never go live with a demo login: its password is in this repository.
 
 ## Email replies and notifications

@@ -1,13 +1,14 @@
-import { env } from './config/env.js';
+import { env, isProd } from './config/env.js';
 import { createApp } from './app.js';
 import { logger } from './lib/logger.js';
+import { migrateDatabase } from './lib/migrate.js';
 import { prisma } from './lib/prisma.js';
 import { startOutreachWorker } from './services/outreach-worker.js';
 import { startReplyReader } from './services/reply-reader.js';
 
 const app = createApp();
-const stopWorker = startOutreachWorker();
-const stopReplyReader = startReplyReader();
+let stopWorker = () => {};
+let stopReplyReader = () => {};
 const server = app.listen(env.PORT, () => {
   logger.info(`API listening on http://localhost:${env.PORT}`);
 });
@@ -30,3 +31,12 @@ async function shutdown(signal: string) {
 process.on('SIGINT', () => void shutdown('SIGINT'));
 process.on('SIGTERM', () => void shutdown('SIGTERM'));
 process.on('unhandledRejection', (err) => logger.error({ err }, 'Unhandled rejection'));
+
+// Listening comes first, so the host sees a running app while a new database gets its tables.
+// In development you run the migrations yourself (npm run db:deploy).
+// No top-level await here: hosts that load this file with require() can't handle it.
+void (isProd ? migrateDatabase() : Promise.resolve(true)).then(() => {
+  if (shuttingDown) return;
+  stopWorker = startOutreachWorker();
+  stopReplyReader = startReplyReader();
+});
