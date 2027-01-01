@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Search } from 'lucide-react';
+import { Pencil, Search, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Pagination, Spinner } from '@/components/ui';
 import { OwnerFilter } from '@/components/pickers';
@@ -8,7 +8,8 @@ import { usePageSize } from '@/hooks/usePageSize';
 import { usePermissions } from '@/hooks/usePermissions';
 import { formatNumber, getErrorMessage, lifecycleLabels, personName } from '@/lib/utils';
 import type { Contact, ContactSelection, LifecycleStage } from '@/types';
-import { useGetContactSourcesQuery, useGetContactsQuery, useLazyGetContactsQuery } from '@/features/contacts/contactsApi';
+import { EditContact } from '@/features/contacts/EditContact';
+import { useGetContactCountriesQuery, useGetContactQuery, useGetContactSourcesQuery, useGetContactsQuery, useLazyGetContactsQuery } from '@/features/contacts/contactsApi';
 import type { AddResult } from './emailApi';
 import { CampaignFilter, CampaignTags } from './outreach';
 
@@ -41,21 +42,31 @@ export function PeoplePicker({ value, onChange }: { value: People; onChange: (p:
   const [search, setSearch] = useState('');
   const [lifecycle, setLifecycle] = useState<LifecycleStage | ''>('');
   const [source, setSource] = useState('');
+  const [country, setCountry] = useState('');
   const [campaign, setCampaign] = useState('none');
   const [ownerId, setOwnerId] = useState('');
   const [count, setCount] = useState(15);
   const debounced = useDebounce(search, 300);
-  const filters = { search: debounced, lifecycle, source, campaign, ownerId, emailable: 'true' as const };
-  useEffect(() => setPage(1), [debounced, lifecycle, source, campaign, ownerId]);
+  const filters = { search: debounced, lifecycle, source, country, campaign, ownerId, emailable: 'true' as const };
+  useEffect(() => setPage(1), [debounced, lifecycle, source, country, campaign, ownerId]);
 
   const { data: sources = [] } = useGetContactSourcesQuery();
+  const { data: countries = [] } = useGetContactCountriesQuery();
+  const filtered = Boolean(search || lifecycle || source || country || ownerId || campaign !== 'none');
+  const clearFilters = () => {
+    setSearch('');
+    setLifecycle('');
+    setSource('');
+    setCountry('');
+    setOwnerId('');
+    setCampaign('none');
+  };
   const { data, isFetching } = useGetContactsQuery({ ...filters, page, pageSize });
   const [fetchFirst, { isFetching: picking }] = useLazyGetContactsQuery();
   const rows = data?.data ?? [];
   const total = data?.meta.total ?? 0;
   const { picked, all } = value;
   const allOnPage = rows.length > 0 && rows.every((c) => picked.has(c.id));
-  const names = [...picked].filter((e): e is [string, Contact] => Boolean(e[1]));
 
   const change = (edit: (m: Map<string, Contact | null>) => void) => {
     const next = new Map(picked);
@@ -78,7 +89,7 @@ export function PeoplePicker({ value, onChange }: { value: People; onChange: (p:
       picked: new Map(),
       all: {
         total: Math.min(total, 5000),
-        filter: { search: debounced || undefined, lifecycle: lifecycle || undefined, source: source || undefined, campaign: campaign || undefined, ownerId: ownerId || undefined, emailable: true },
+        filter: { search: debounced || undefined, lifecycle: lifecycle || undefined, source: source || undefined, country: country || undefined, campaign: campaign || undefined, ownerId: ownerId || undefined, emailable: true },
       },
     });
 
@@ -87,7 +98,7 @@ export function PeoplePicker({ value, onChange }: { value: People; onChange: (p:
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 p-3">
         <div className="relative min-w-[180px] flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input className="input pl-9" placeholder="Search name, email, company…" aria-label="Search people" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <input className="input pl-9" placeholder="Search name, email, company, job title…" aria-label="Search people" value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
         <CampaignFilter className="w-auto max-w-[14rem]" value={campaign} onChange={setCampaign} />
         <select className="input w-auto max-w-[12rem]" value={lifecycle} onChange={(e) => setLifecycle(e.target.value as LifecycleStage | '')} aria-label="Stage">
@@ -106,7 +117,20 @@ export function PeoplePicker({ value, onChange }: { value: People; onChange: (p:
             </option>
           ))}
         </select>
+        <select className="input w-auto max-w-[12rem]" value={country} onChange={(e) => setCountry(e.target.value)} aria-label="Country">
+          <option value="">All countries</option>
+          {countries.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
         {isAdmin && <OwnerFilter value={ownerId} onChange={setOwnerId} />}
+        {filtered && (
+          <button type="button" className="btn-ghost btn-sm" onClick={clearFilters}>
+            Clear filters
+          </button>
+        )}
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-slate-100 bg-slate-50 px-3 py-2 text-sm">
         <label className="flex items-center gap-2 text-slate-600">
@@ -139,7 +163,7 @@ export function PeoplePicker({ value, onChange }: { value: People; onChange: (p:
       </div>
       {!rows.length ? (
         <p className="p-6 text-center text-sm text-slate-500">
-          {isFetching ? 'Searching…' : campaign === 'none' && !search ? 'Everyone with an email address is in a campaign already. Change the campaign filter to see them.' : 'Nobody matches.'}
+          {isFetching ? 'Searching…' : campaign === 'none' && !(search || lifecycle || source || country || ownerId) ? 'Everyone with an email address is in a campaign already. Change the campaign filter to see them.' : 'Nobody matches.'}
         </p>
       ) : (
         <ul className="max-h-80 divide-y divide-slate-100 overflow-y-auto">
@@ -173,16 +197,77 @@ export function PeoplePicker({ value, onChange }: { value: People; onChange: (p:
           }}
         />
       )}
-      {names.length > 0 && (
-        <p className="border-t border-slate-100 px-3 py-2 text-xs text-slate-500">
-          Picked:{' '}
-          {names
-            .slice(0, 8)
-            .map(([, c]) => personName(c))
-            .join(', ')}
-          {picked.size > Math.min(names.length, 8) && ` and ${picked.size - Math.min(names.length, 8)} more`}
-        </p>
+      {picked.size > 0 && (
+        <div className="border-t border-slate-200">
+          <PickedPeople value={value} onChange={onChange} />
+        </div>
       )}
     </div>
+  );
+}
+
+/** Everyone picked so far, each with a button to correct their details or take them off the list. */
+export function PickedPeople({ value, onChange }: { value: People; onChange: (p: People) => void }) {
+  const [all, setAll] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  const people = [...value.picked];
+  const shown = all ? people : people.slice(0, 5);
+  return (
+    <div>
+      <p className="bg-slate-50 px-3 py-2 text-sm font-medium text-slate-900">Picked ({people.length})</p>
+      <ul className="max-h-72 divide-y divide-slate-100 overflow-y-auto" aria-label="Picked people">
+        {shown.map(([id, contact]) => (
+          <PickedPerson
+            key={id}
+            id={id}
+            contact={contact}
+            onEdit={() => setEditing(id)}
+            onRemove={() => {
+              const picked = new Map(value.picked);
+              picked.delete(id);
+              onChange({ picked, all: null });
+            }}
+          />
+        ))}
+      </ul>
+      {people.length > 5 && (
+        <button type="button" className="btn-ghost btn-sm m-2" onClick={() => setAll((v) => !v)}>
+          {all ? 'Show fewer' : `Show all ${people.length}`}
+        </button>
+      )}
+      {editing && (
+        <EditContact
+          id={editing}
+          onClose={() => setEditing(null)}
+          onSaved={(c) => value.picked.has(c.id) && onChange({ picked: new Map(value.picked).set(c.id, c), all: null })}
+        />
+      )}
+    </div>
+  );
+}
+
+function PickedPerson({ id, contact, onEdit, onRemove }: { id: string; contact: Contact | null; onEdit: () => void; onRemove: () => void }) {
+  const { canEdit } = usePermissions();
+  const { data } = useGetContactQuery(id, { skip: Boolean(contact) });
+  const c = contact ?? data;
+  const name = c ? personName(c) : 'Loading…';
+  return (
+    <li className="flex items-center gap-3 px-3 py-2 text-sm">
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-medium text-slate-900">
+          {name}
+          {c?.company && <span className="font-normal text-slate-500"> · {c.company.name}</span>}
+        </span>
+        {c && <span className={`block truncate text-xs ${c.email ? 'text-slate-500' : 'text-amber-700'}`}>{c.email ?? 'No email address, will be skipped'}</span>}
+      </span>
+      {c && canEdit(c.ownerId) && (
+        <button type="button" className="btn-ghost btn-sm" onClick={onEdit} aria-label={`Edit ${name}`} title="Edit">
+          <Pencil className="h-4 w-4" />
+        </button>
+      )}
+      <button type="button" className="btn-ghost btn-sm text-red-600 hover:bg-red-50" onClick={onRemove} aria-label={`Remove ${name}`} title="Remove from the list">
+        <Trash2 className="h-4 w-4" />
+      </button>
+    </li>
   );
 }

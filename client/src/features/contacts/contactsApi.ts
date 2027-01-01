@@ -82,7 +82,7 @@ export const contactsApi = api.injectEndpoints({
     }),
     updateContact: build.mutation<Contact, Partial<ContactInput> & { id: string }>({
       query: ({ id, ...body }) => ({ url: `/contacts/${id}`, method: 'PATCH', body }),
-      invalidatesTags: (_r, _e, { id }) => [{ type: 'Contact', id }, { type: 'Contact', id: 'LIST' }, 'Company', 'Deal'],
+      invalidatesTags: (_r, _e, { id }) => [{ type: 'Contact', id }, { type: 'Contact', id: 'LIST' }, 'Company', 'Deal', 'Campaign'],
     }),
     deleteContact: build.mutation<void, string>({
       query: (id) => ({ url: `/contacts/${id}`, method: 'DELETE' }),

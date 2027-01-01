@@ -139,6 +139,7 @@ router.get('/', async (req, res) => {
         { firstName: { contains: q.search } },
         { lastName: { contains: q.search } },
         { phone: { contains: q.search } },
+        { jobTitle: { contains: q.search } },
         { source: { contains: q.search } },
         { company: { name: { contains: q.search } } },
       ],

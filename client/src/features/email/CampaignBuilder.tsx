@@ -9,7 +9,7 @@ import { formatNumber, getErrorMessage } from '@/lib/utils';
 import type { Contact } from '@/types';
 import { useAddCampaignContactsMutation, useCreateCampaignMutation, useGetSendersQuery, useStartCampaignMutation } from './emailApi';
 import { EmailsEditor, isComplete, newEmail, type EmailDraft } from './EmailsEditor';
-import { PeoplePicker, addedMessage, countOf, nobody, selectionOf, type People } from './PeoplePicker';
+import { PeoplePicker, PickedPeople, addedMessage, countOf, nobody, selectionOf, type People } from './PeoplePicker';
 import { ScheduleSection, scheduleSummary, type ScheduleValue } from './schedule';
 import { SenderSelect, useDefaultSender } from './SenderSelect';
 
@@ -97,12 +97,17 @@ export function CampaignBuilder({ onBack, onDone }: { onBack: () => void; onDone
           {changing ? (
             <PeoplePicker value={people} onChange={setPeople} />
           ) : (
-            <p className="flex flex-wrap items-center gap-3 text-sm text-slate-700">
-              {count} {count === 1 ? 'person' : 'people'} ticked on the Contacts page.
-              <button type="button" className="btn-secondary btn-sm" onClick={() => setChanging(true)}>
-                Change
-              </button>
-            </p>
+            <>
+              <p className="mb-3 flex flex-wrap items-center gap-3 text-sm text-slate-700">
+                {count} {count === 1 ? 'person' : 'people'} ticked on the Contacts page.
+                <button type="button" className="btn-secondary btn-sm" onClick={() => setChanging(true)}>
+                  Pick more
+                </button>
+              </p>
+              <div className="overflow-hidden rounded-lg border border-slate-200">
+                <PickedPeople value={people} onChange={setPeople} />
+              </div>
+            </>
           )}
         </Section>
         <Section number={3} title="Emails" note="People who reply get no more follow-ups.">

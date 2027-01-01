@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, Eye, Hand, Pause, Play, Reply, Save, Send, Trash2, UserPlus, Users } from 'lucide-react';
+import { ArrowLeft, Eye, Hand, Pause, Pencil, Play, Reply, Save, Send, Trash2, UserPlus, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import { EmptyState, Field, PageLoader, Pagination, Spinner, StatCard } from '@/components/ui';
 import { confirmDialog } from '@/components/ui/ConfirmDialog';
@@ -8,6 +8,7 @@ import { usePageSize } from '@/hooks/usePageSize';
 import { usePermissions } from '@/hooks/usePermissions';
 import { cn, formatDate, formatDue, getErrorMessage, personName } from '@/lib/utils';
 import type { CampaignDetail, Enrollment } from '@/types';
+import { EditContact } from '@/features/contacts/EditContact';
 import { AddToCampaignModal } from './AddToCampaignModal';
 import { useCampaignPeopleMutation, useGetCampaignQuery, useSendNextNowMutation, useUpdateCampaignMutation, type CampaignQuery } from './emailApi';
 import { EmailsEditor, isComplete, toDrafts } from './EmailsEditor';
@@ -236,6 +237,7 @@ function PeopleList({
   const { canEdit } = usePermissions();
   const [change, { isLoading: changing }] = useCampaignPeopleMutation();
   const [send, { isLoading: sending }] = useSendNextNowMutation();
+  const [editing, setEditing] = useState<string | null>(null);
   const [ticked, setTicked] = useState<Set<string>>(new Set());
   const { data, meta } = campaign.enrollments;
   const s = campaign.stats;
@@ -277,9 +279,9 @@ function PeopleList({
     }
   };
 
-  const removeChosen = async () => {
-    const title = `Take ${chosen.length} ${chosen.length === 1 ? 'person' : 'people'} out of this campaign?`;
-    if (await confirmDialog({ title, message: 'They also lose its tag. The contacts themselves stay.', confirmLabel: 'Take out' })) await act('remove', chosen, 'Taken out');
+  const takeOut = async (people: Enrollment[]) => {
+    const title = `Take ${people.length === 1 ? personName(people[0]!.contact) : `${people.length} people`} out of this campaign?`;
+    if (await confirmDialog({ title, message: 'They also lose its tag. The contacts themselves stay.', confirmLabel: 'Take out' })) await act('remove', people, 'Taken out');
   };
 
   return (
@@ -335,7 +337,7 @@ function PeopleList({
               <Play className="h-4 w-4" /> Continue follow-ups
             </button>
           )}
-          <button className="btn-ghost btn-sm text-red-600" disabled={busy} onClick={() => void removeChosen()}>
+          <button className="btn-ghost btn-sm text-red-600" disabled={busy} onClick={() => void takeOut(chosen)}>
             <Trash2 className="h-4 w-4" /> Take out
           </button>
         </div>
@@ -368,6 +370,7 @@ function PeopleList({
                   <th>Status</th>
                   <th>Last email</th>
                   <th>Next email</th>
+                  {editable && <th className="w-24 text-right">Actions</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -419,6 +422,26 @@ function PeopleList({
                     <td className="whitespace-nowrap">
                       <NextEmail campaign={campaign} person={e} />
                     </td>
+                    {editable && (
+                      <td>
+                        <div className="flex justify-end gap-1">
+                          {canEdit(e.contact.ownerId) && (
+                            <button className="btn-ghost btn-sm" onClick={() => setEditing(e.contact.id)} aria-label={`Edit ${personName(e.contact)}`} title="Edit contact">
+                              <Pencil className="h-4 w-4" />
+                            </button>
+                          )}
+                          <button
+                            className="btn-ghost btn-sm text-red-600 hover:bg-red-50"
+                            disabled={busy}
+                            onClick={() => void takeOut([e])}
+                            aria-label={`Remove ${personName(e.contact)}`}
+                            title="Remove from this campaign"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -427,6 +450,7 @@ function PeopleList({
           <Pagination meta={meta} onPage={onPage} pageSize={pageSize} onPageSize={onPageSize} />
         </>
       )}
+      {editing && <EditContact id={editing} onClose={() => setEditing(null)} />}
     </div>
   );
 }

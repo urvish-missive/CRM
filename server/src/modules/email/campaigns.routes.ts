@@ -273,6 +273,7 @@ const enrollBody = z.object({
       companyId: z.string().max(50).optional(),
       linkedinStatus: z.nativeEnum(LinkedInStatus).optional(),
       source: z.string().max(100).optional(),
+      country: z.string().max(100).optional(),
       campaign: z.string().max(50).optional(),
       emailable: z.boolean().optional(),
     })
@@ -292,6 +293,7 @@ router.post('/:id/contacts', async (req, res) => {
   const where: Prisma.ContactWhereInput = {
     AND: [ownRecords(me), ...(filter?.campaign ? [inCampaign(filter.campaign)] : []), ...(filter?.emailable ? [canBeEmailed] : [])],
     ...(filter?.source && { source: filter.source }),
+    ...(filter?.country && { company: { country: filter.country } }),
     ...(contactIds?.length && { id: { in: contactIds } }),
     ...(filter?.lifecycle && { lifecycle: filter.lifecycle }),
     ...(filter?.companyId && { companyId: filter.companyId }),
@@ -302,6 +304,8 @@ router.post('/:id/contacts', async (req, res) => {
         { firstName: { contains: filter.search } },
         { lastName: { contains: filter.search } },
         { email: { contains: filter.search } },
+        { phone: { contains: filter.search } },
+        { jobTitle: { contains: filter.search } },
         { source: { contains: filter.search } },
         { company: { name: { contains: filter.search } } },
       ],

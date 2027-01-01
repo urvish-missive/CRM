@@ -588,5 +588,5 @@ export interface CampaignInput {
 
 export interface ContactSelection {
   contactIds?: string[];
-  filter?: { search?: string; lifecycle?: LifecycleStage; ownerId?: string; companyId?: string; source?: string; campaign?: string; emailable?: boolean };
+  filter?: { search?: string; lifecycle?: LifecycleStage; ownerId?: string; companyId?: string; source?: string; country?: string; campaign?: string; emailable?: boolean };
 }
