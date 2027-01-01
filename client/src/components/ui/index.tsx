@@ -4,6 +4,7 @@ import { PAGE_SIZES } from '@/hooks/usePageSize';
 import { cn, formatNumber, lifecycleHelp, lifecycleLabels } from '@/lib/utils';
 import type { LifecycleStage, PageMeta } from '@/types';
 
+export { HelpTip } from './HelpTip';
 export { Modal } from './Modal';
 export { PasswordInput } from './PasswordInput';
 
@@ -58,20 +59,32 @@ export function Field({
   label,
   error,
   hint,
+  help,
   children,
   htmlFor,
 }: {
   label: string;
   error?: string;
   hint?: string;
+  /** Shown next to the label, usually a HelpTip. */
+  help?: ReactNode;
   children: ReactNode;
   htmlFor?: string;
 }) {
   return (
     <div>
-      <label className="label" htmlFor={htmlFor}>
-        {label}
-      </label>
+      {help ? (
+        <div className="mb-1 flex items-center gap-1.5">
+          <label className="label !mb-0" htmlFor={htmlFor}>
+            {label}
+          </label>
+          {help}
+        </div>
+      ) : (
+        <label className="label" htmlFor={htmlFor}>
+          {label}
+        </label>
+      )}
       {children}
       {error ? (
         <p className="mt-1 text-xs text-red-600">{error}</p>

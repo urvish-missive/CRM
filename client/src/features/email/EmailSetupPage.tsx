@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, BookOpen, CheckCircle2, FileText, Mail, Pencil, Plus, Send, Server, Trash2, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
-import { Badge, EmptyState, Field, Modal, OwnerCell, PageHeader, PageLoader, PasswordInput, Spinner } from '@/components/ui';
+import { Badge, EmptyState, Field, HelpTip, Modal, OwnerCell, PageHeader, PageLoader, PasswordInput, Spinner } from '@/components/ui';
 import { usePermissions } from '@/hooks/usePermissions';
 import { cn, formatDate, getErrorMessage } from '@/lib/utils';
 import type { MessageTemplate, SenderAccount, SenderInput, StepChannel } from '@/types';
@@ -276,7 +276,7 @@ function SenderFormModal({ open, onClose, sender }: { open: boolean; onClose: ()
         <Field label="Username" htmlFor="s-user" hint="Usually the full email address">
           <input id="s-user" className="input" value={form.username ?? ''} onChange={(e) => set('username', e.target.value)} placeholder={form.fromEmail} />
         </Field>
-        <Field label="Password" htmlFor="s-pass" hint={sender?.hasPassword ? 'Leave empty to keep the saved password' : 'Stored encrypted'}>
+        <Field label="Password" htmlFor="s-pass" hint={sender?.hasPassword ? 'Leave empty to keep the saved password' : 'Stored encrypted'} help={<AppPasswordHelp />}>
           <PasswordInput id="s-pass" autoComplete="new-password" value={form.password} onChange={(e) => set('password', e.target.value)} />
         </Field>
         <Field label="Reply-to (optional)" htmlFor="s-reply">
@@ -532,5 +532,30 @@ export function PlaceholderNote({ items }: { items: string[] }) {
     <p className="rounded-md bg-amber-50 p-2 text-xs text-amber-800">
       Replace these with your own words: {items.join(', ')}. A campaign won't start while any are left.
     </p>
+  );
+}
+
+/** How to get the password Gmail needs here, shown from the icon next to the password field. */
+function AppPasswordHelp() {
+  const link = (href: string) => (
+    <a href={href} target="_blank" rel="noopener noreferrer" className="break-all font-medium text-brand-700 hover:underline">
+      {href.replace('https://', '')}
+    </a>
+  );
+  return (
+    <HelpTip label="How to get a Gmail app password">
+      <p className="mb-2 text-sm font-semibold text-slate-900">Gmail: get the app password</p>
+      <ol className="list-decimal space-y-1.5 pl-4">
+        <li>Sign in to the Google account you want to send from, and open {link('https://myaccount.google.com/security')}.</li>
+        <li>
+          Turn on <b>2-Step Verification</b> if it's off. App passwords aren't available without it.
+        </li>
+        <li>Open {link('https://myaccount.google.com/apppasswords')}.</li>
+        <li>
+          Type a name, such as <b>Missive CRM</b>, and click <b>Create</b>.
+        </li>
+        <li>Copy the 16-letter password. Google shows it only once.</li>
+      </ol>
+    </HelpTip>
   );
 }
