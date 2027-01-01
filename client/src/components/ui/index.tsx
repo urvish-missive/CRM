@@ -4,6 +4,7 @@ import { cn, formatNumber, lifecycleHelp, lifecycleLabels } from '@/lib/utils';
 import type { LifecycleStage, PageMeta } from '@/types';
 
 export { Modal } from './Modal';
+export { PasswordInput } from './PasswordInput';
 
 export function Spinner({ className }: { className?: string }) {
   return <Loader2 className={cn('h-4 w-4 animate-spin', className)} />;

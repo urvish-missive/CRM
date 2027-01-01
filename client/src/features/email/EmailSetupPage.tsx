@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, BookOpen, CheckCircle2, FileText, Mail, Pencil, Plus, Send, Server, Trash2, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
-import { Badge, EmptyState, Field, Modal, OwnerCell, PageHeader, PageLoader, Spinner } from '@/components/ui';
+import { Badge, EmptyState, Field, Modal, OwnerCell, PageHeader, PageLoader, PasswordInput, Spinner } from '@/components/ui';
 import { usePermissions } from '@/hooks/usePermissions';
 import { cn, formatDate, getErrorMessage } from '@/lib/utils';
 import type { MessageTemplate, SenderAccount, SenderInput, StepChannel } from '@/types';
@@ -277,7 +277,7 @@ function SenderFormModal({ open, onClose, sender }: { open: boolean; onClose: ()
           <input id="s-user" className="input" value={form.username ?? ''} onChange={(e) => set('username', e.target.value)} placeholder={form.fromEmail} />
         </Field>
         <Field label="Password" htmlFor="s-pass" hint={sender?.hasPassword ? 'Leave empty to keep the saved password' : 'Stored encrypted'}>
-          <input id="s-pass" type="password" autoComplete="new-password" className="input" value={form.password} onChange={(e) => set('password', e.target.value)} />
+          <PasswordInput id="s-pass" autoComplete="new-password" value={form.password} onChange={(e) => set('password', e.target.value)} />
         </Field>
         <Field label="Reply-to (optional)" htmlFor="s-reply">
           <input id="s-reply" type="email" className="input" value={form.replyTo ?? ''} onChange={(e) => set('replyTo', e.target.value)} />

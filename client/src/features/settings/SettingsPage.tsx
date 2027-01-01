@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Trash2, Upload } from 'lucide-react';
 import { toast } from 'sonner';
-import { Field, PageHeader, Spinner } from '@/components/ui';
+import { Field, PageHeader, PasswordInput, Spinner } from '@/components/ui';
 import { usePermissions } from '@/hooks/usePermissions';
 import { useAppSelector } from '@/app/hooks';
 import { selectWorkspace } from '@/features/auth/authSlice';
@@ -79,10 +79,10 @@ function ProfileSection() {
           <input id="p-email" type="email" autoComplete="email" className="input" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={191} />
         </Field>
         <Field label="Current password" htmlFor="p-cur" hint="Needed to change your email or password">
-          <input id="p-cur" type="password" autoComplete="current-password" className="input" value={currentPassword} onChange={(e) => setCurrent(e.target.value)} />
+          <PasswordInput id="p-cur" autoComplete="current-password" value={currentPassword} onChange={(e) => setCurrent(e.target.value)} />
         </Field>
         <Field label="New password" htmlFor="p-new" hint="At least 8 characters">
-          <input id="p-new" type="password" autoComplete="new-password" className="input" value={newPassword} onChange={(e) => setNew(e.target.value)} />
+          <PasswordInput id="p-new" autoComplete="new-password" value={newPassword} onChange={(e) => setNew(e.target.value)} />
         </Field>
         <div className="sm:col-span-2">
           <button className="btn-primary" disabled={isLoading}>

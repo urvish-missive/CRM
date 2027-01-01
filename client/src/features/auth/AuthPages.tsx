@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { LineChart } from 'lucide-react';
 import { toast } from 'sonner';
 import type { ReactNode } from 'react';
-import { Field, PageLoader, Spinner } from '@/components/ui';
+import { Field, PageLoader, PasswordInput, Spinner } from '@/components/ui';
 import { getErrorMessage, roleLabels } from '@/lib/utils';
 import { useAcceptInviteMutation, useGetInviteQuery, useLoginMutation, useRegisterMutation } from './authApi';
 
@@ -65,7 +65,7 @@ export function LoginPage() {
           <input id="email" type="email" autoComplete="email" className="input" {...register('email')} />
         </Field>
         <Field label="Password" htmlFor="password" error={formState.errors.password?.message}>
-          <input id="password" type="password" autoComplete="current-password" className="input" {...register('password')} />
+          <PasswordInput id="password" autoComplete="current-password" {...register('password')} />
         </Field>
         <button type="submit" className="btn-primary w-full" disabled={isLoading}>
           {isLoading && <Spinner />} Sign in
@@ -127,7 +127,7 @@ export function RegisterPage() {
           <input id="email" type="email" autoComplete="email" className="input" {...register('email')} />
         </Field>
         <Field label="Password" htmlFor="password" error={formState.errors.password?.message}>
-          <input id="password" type="password" autoComplete="new-password" className="input" {...register('password')} />
+          <PasswordInput id="password" autoComplete="new-password" {...register('password')} />
         </Field>
         <button type="submit" className="btn-primary w-full" disabled={isLoading}>
           {isLoading && <Spinner />} Create workspace
@@ -186,7 +186,7 @@ export function AcceptInvitePage() {
           <input id="name" autoComplete="name" className="input" autoFocus {...register('name')} />
         </Field>
         <Field label="Choose a password" htmlFor="password" error={formState.errors.password?.message}>
-          <input id="password" type="password" autoComplete="new-password" className="input" {...register('password')} />
+          <PasswordInput id="password" autoComplete="new-password" {...register('password')} />
         </Field>
         <button type="submit" className="btn-primary w-full" disabled={accepting}>
           {accepting && <Spinner />} Join workspace
