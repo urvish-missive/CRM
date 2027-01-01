@@ -18,6 +18,7 @@ import type {
 export interface CampaignQuery {
   id: string;
   page?: number;
+  pageSize?: number;
   status?: EnrollmentStatus | '';
 }
 

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, Loader2, type LucideIcon } from 'lucide-react';
+import { PAGE_SIZES } from '@/hooks/usePageSize';
 import { cn, formatNumber, lifecycleHelp, lifecycleLabels } from '@/lib/utils';
 import type { LifecycleStage, PageMeta } from '@/types';
 
@@ -195,15 +196,40 @@ export function StatCard({
   );
 }
 
-export function Pagination({ meta, onPage }: { meta: PageMeta; onPage: (page: number) => void }) {
+export function Pagination({
+  meta,
+  onPage,
+  pageSize,
+  onPageSize,
+}: {
+  meta: PageMeta;
+  onPage: (page: number) => void;
+  /** With onPageSize: shows the "Rows per page" dropdown. */
+  pageSize?: number;
+  onPageSize?: (size: number) => void;
+}) {
   if (meta.total === 0) return null;
   const from = (meta.page - 1) * meta.pageSize + 1;
   const to = Math.min(meta.page * meta.pageSize, meta.total);
   return (
-    <div className="flex items-center justify-between border-t border-slate-100 px-4 py-3 text-sm text-slate-500">
-      <span>
-        {formatNumber(from)}–{formatNumber(to)} of {formatNumber(meta.total)}
-      </span>
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-slate-100 px-4 py-3 text-sm text-slate-500">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <span>
+          {formatNumber(from)}–{formatNumber(to)} of {formatNumber(meta.total)}
+        </span>
+        {onPageSize && (
+          <label className="flex items-center gap-2">
+            Rows per page
+            <select className="input !w-auto !py-1" value={pageSize} onChange={(e) => onPageSize(Number(e.target.value))}>
+              {PAGE_SIZES.map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
       <div className="flex items-center gap-1">
         <button className="btn-ghost" disabled={meta.page <= 1} onClick={() => onPage(meta.page - 1)} aria-label="Previous page">
           <ChevronLeft className="h-4 w-4" />

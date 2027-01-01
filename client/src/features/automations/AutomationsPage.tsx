@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { Badge, PageHeader, PageLoader, Pagination, type Tone } from '@/components/ui';
 import { confirmDialog } from '@/components/ui/ConfirmDialog';
 import { usePermissions } from '@/hooks/usePermissions';
+import { usePageSize } from '@/hooks/usePageSize';
 import { useGetTeamQuery } from '@/features/team/teamApi';
 import { useGetCampaignsQuery } from '@/features/email/emailApi';
 import { cn, formatNumber, getErrorMessage, lifecycleLabels, personName, timeAgo } from '@/lib/utils';
@@ -151,7 +152,8 @@ export default function AutomationsPage() {
 
 function History() {
   const [page, setPage] = useState(1);
-  const { data } = useGetAutomationRunsQuery({ page }, { pollingInterval: 30_000 });
+  const [pageSize, setPageSize] = usePageSize();
+  const { data } = useGetAutomationRunsQuery({ page, pageSize }, { pollingInterval: 30_000 });
   if (!data?.meta.total) return null;
   return (
     <section className="card mt-8 overflow-hidden">
@@ -188,7 +190,15 @@ function History() {
           </tbody>
         </table>
       </div>
-      <Pagination meta={data.meta} onPage={setPage} />
+      <Pagination
+        meta={data.meta}
+        onPage={setPage}
+        pageSize={pageSize}
+        onPageSize={(size) => {
+          setPageSize(size);
+          setPage(1);
+        }}
+      />
     </section>
   );
 }

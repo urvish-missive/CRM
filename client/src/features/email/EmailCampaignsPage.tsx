@@ -26,6 +26,7 @@ import {
 import { toast } from 'sonner';
 import { EmptyState, Field, Modal, PageHeader, PageLoader, Pagination, Spinner, StatCard } from '@/components/ui';
 import { ContactPicker } from '@/components/pickers';
+import { usePageSize } from '@/hooks/usePageSize';
 import { usePermissions } from '@/hooks/usePermissions';
 import { cn, formatDate, formatDue, getErrorMessage, personName } from '@/lib/utils';
 import type { Campaign, CampaignDetail, CampaignStep, EnrollmentStatus } from '@/types';
@@ -361,8 +362,9 @@ function NewCampaignModal({ onClose, onCreated }: { onClose: () => void; onCreat
 
 function CampaignView({ id, onBack }: { id: string; onBack: () => void }) {
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = usePageSize();
   const [status, setStatus] = useState<EnrollmentStatus | ''>('');
-  const { data: c, isLoading, error } = useGetCampaignQuery({ id, page, status }, { pollingInterval: 20_000 });
+  const { data: c, isLoading, error } = useGetCampaignQuery({ id, page, pageSize, status }, { pollingInterval: 20_000 });
   const { canEdit } = usePermissions();
   const { start, pause, remove, busyId } = useCampaignActions();
   const [adding, setAdding] = useState(false);
@@ -442,6 +444,11 @@ function CampaignView({ id, onBack }: { id: string; onBack: () => void }) {
               setPage(1);
             }}
             onPage={setPage}
+            pageSize={pageSize}
+            onPageSize={(size) => {
+              setPageSize(size);
+              setPage(1);
+            }}
             onAdd={() => setAdding(true)}
           />
         </div>
@@ -817,6 +824,8 @@ function Enrollments({
   status,
   setStatus,
   onPage,
+  pageSize,
+  onPageSize,
   onAdd,
 }: {
   campaign: CampaignDetail;
@@ -824,6 +833,8 @@ function Enrollments({
   status: EnrollmentStatus | '';
   setStatus: (s: EnrollmentStatus | '') => void;
   onPage: (p: number) => void;
+  pageSize: number;
+  onPageSize: (size: number) => void;
   onAdd: () => void;
 }) {
   const [setEnrollment] = useSetEnrollmentStatusMutation();
@@ -938,7 +949,7 @@ function Enrollments({
               </li>
             ))}
           </ul>
-          <Pagination meta={meta} onPage={onPage} />
+          <Pagination meta={meta} onPage={onPage} pageSize={pageSize} onPageSize={onPageSize} />
         </>
       )}
     </div>

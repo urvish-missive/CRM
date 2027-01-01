@@ -4,7 +4,7 @@ import type { Automation, AutomationInput, AutomationRun, Paginated } from '@/ty
 export const automationsApi = api.injectEndpoints({
   endpoints: (build) => ({
     getAutomations: build.query<Automation[], void>({ query: () => '/automations', providesTags: ['Automation'] }),
-    getAutomationRuns: build.query<Paginated<AutomationRun>, { page?: number; automationId?: string }>({
+    getAutomationRuns: build.query<Paginated<AutomationRun>, { page?: number; pageSize?: number; automationId?: string }>({
       query: (params) => ({ url: '/automations/runs', params: cleanParams(params) }),
       providesTags: ['Automation'],
     }),

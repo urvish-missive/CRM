@@ -4,18 +4,20 @@ import { Building2, Plus, Search } from 'lucide-react';
 import { EmptyState, PageHeader, PageLoader, Pagination } from '@/components/ui';
 import { OwnerFilter } from '@/components/pickers';
 import { useDebounce } from '@/hooks/useDebounce';
+import { usePageSize } from '@/hooks/usePageSize';
 import { cn, getErrorMessage } from '@/lib/utils';
 import { useGetCompaniesQuery } from './companiesApi';
 import { CompanyFormModal } from './CompanyFormModal';
 
 export default function CompaniesPage() {
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = usePageSize();
   const [search, setSearch] = useState('');
   const [ownerId, setOwnerId] = useState('');
   const [sort, setSort] = useState<'name' | 'createdAt'>('name');
   const [formOpen, setFormOpen] = useState(false);
   const debounced = useDebounce(search);
-  const { data, isLoading, isFetching, error } = useGetCompaniesQuery({ page, pageSize: 25, search: debounced, ownerId, sort });
+  const { data, isLoading, isFetching, error } = useGetCompaniesQuery({ page, pageSize, search: debounced, ownerId, sort });
 
   useEffect(() => setPage(1), [debounced, ownerId, sort]);
 
@@ -86,7 +88,17 @@ export default function CompaniesPage() {
             </table>
           </div>
         )}
-        {data && <Pagination meta={data.meta} onPage={setPage} />}
+        {data && (
+          <Pagination
+            meta={data.meta}
+            onPage={setPage}
+            pageSize={pageSize}
+            onPageSize={(size) => {
+              setPageSize(size);
+              setPage(1);
+            }}
+          />
+        )}
       </div>
       <CompanyFormModal open={formOpen} onClose={() => setFormOpen(false)} />
     </div>

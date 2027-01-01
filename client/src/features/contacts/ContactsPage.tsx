@@ -4,6 +4,7 @@ import { Linkedin, Pencil, Plus, Search, Trash2, Upload, Users } from 'lucide-re
 import { toast } from 'sonner';
 import { Badge, EmptyState, PageHeader, PageLoader, Pagination, Spinner, lifecycleSelectClass } from '@/components/ui';
 import { useDebounce } from '@/hooks/useDebounce';
+import { usePageSize } from '@/hooks/usePageSize';
 import { usePermissions } from '@/hooks/usePermissions';
 import { cn, formatDate, getErrorMessage, lifecycleHelp, lifecycleLabels, personName } from '@/lib/utils';
 import type { BulkContactAction, Contact, LifecycleStage } from '@/types';
@@ -27,6 +28,7 @@ import { confirmDialog } from '@/components/ui/ConfirmDialog';
 export default function ContactsPage() {
   const { canEdit, editAll } = usePermissions();
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = usePageSize();
   const [search, setSearch] = useState('');
   const [source, setSource] = useState('');
   const [country, setCountry] = useState('');
@@ -64,7 +66,7 @@ export default function ContactsPage() {
 
   const { data, isLoading, isFetching, error } = useGetContactsQuery({
     page,
-    pageSize: 25,
+    pageSize,
     search: debouncedSearch,
     lifecycle,
     source,
@@ -371,7 +373,17 @@ export default function ContactsPage() {
             </table>
           </div>
         )}
-        {data && <Pagination meta={data.meta} onPage={setPage} />}
+        {data && (
+          <Pagination
+            meta={data.meta}
+            onPage={setPage}
+            pageSize={pageSize}
+            onPageSize={(size) => {
+              setPageSize(size);
+              setPage(1);
+            }}
+          />
+        )}
       </div>
 
       <ContactFormModal open={formOpen} onClose={() => setFormOpen(false)} />
