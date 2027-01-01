@@ -3,10 +3,10 @@ import { z } from 'zod';
 import { logger } from '../lib/logger.js';
 import { moveFollowUps } from '../lib/access.js';
 import { prisma } from '../lib/prisma.js';
-import { CONNECT_NOTE_LIMIT, aiCredentialsPresent } from './ai-writer.js';
+import { CONNECT_NOTE_LIMIT } from '../lib/linkedin.js';
 import { CLOSED_STAGES, scoreLeads } from './lead-score.js';
 import { mergeFields } from './render.js';
-import { firstRunAt } from './schedule.js';
+import { joinAt } from './campaign-people.js';
 
 /**
  * Automation rules: "when this happens to a lead, do that".
@@ -41,8 +41,8 @@ export const actionSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('QUEUE_LINKEDIN'),
     kind: z.nativeEnum(LinkedInKind),
+    /** Only in rules saved when the app could write messages with AI: the text is then a brief, not a message. */
     useAi: z.boolean().default(false),
-    /** The message, or with AI on: what the message is for. */
     text: z.string().trim().min(1, 'Write the LinkedIn message').max(3000),
   }),
   z.object({ type: z.literal('ASSIGN_OWNER'), ownerId: z.string().min(1, 'Choose a teammate').max(50) }),
@@ -163,7 +163,7 @@ async function act(a: AutomationAction, rule: Rule, lead: Lead): Promise<Outcome
       if (!campaign) throw new Error('The campaign no longer exists');
       if (campaign.status === 'COMPLETED') throw new Error(`Campaign "${campaign.name}" has finished`);
       const added = await prisma.campaignEnrollment.createMany({
-        data: [{ campaignId: campaign.id, contactId: lead.id, nextRunAt: campaign.status === 'ACTIVE' ? firstRunAt(campaign, campaign.steps[0]?.delayDays ?? 0) : null }],
+        data: [{ campaignId: campaign.id, contactId: lead.id, nextRunAt: joinAt(campaign) }],
         skipDuplicates: true,
       });
       return added.count ? did(`Added to "${campaign.name}"`) : skip(`Already in "${campaign.name}"`);
@@ -174,19 +174,18 @@ async function act(a: AutomationAction, rule: Rule, lead: Lead): Promise<Outcome
       if (a.kind === 'CONNECT' && lead.linkedinStatus !== 'NONE') return skip('A connection request was already sent');
       const waiting = await prisma.linkedInOutreach.findFirst({ where: { contactId: lead.id, kind: a.kind, status: { in: ['READY', 'DRAFTING'] } }, select: { id: true } });
       if (waiting) return skip('A LinkedIn message is already waiting');
-      if (a.useAi && !aiCredentialsPresent()) throw new Error('AI is not set up (ANTHROPIC_API_KEY is missing)');
+      if (a.useAi) throw new Error('This rule used AI writing, which was removed. Edit the rule and write the LinkedIn message.');
       const assigneeId = lead.ownerId ?? rule.createdById;
       const sender = assigneeId ? await prisma.user.findUnique({ where: { id: assigneeId }, select: { name: true } }) : null;
-      const message = a.useAi ? '' : mergeFields(a.text, lead, sender?.name ?? '').slice(0, MAX_LINKEDIN);
+      const message = mergeFields(a.text, lead, sender?.name ?? '').slice(0, MAX_LINKEDIN);
       await prisma.linkedInOutreach.create({
         data: {
           workspaceId: ws,
           contactId: lead.id,
           assigneeId,
           kind: a.kind,
-          status: a.useAi ? 'DRAFTING' : 'READY',
+          status: 'READY',
           message,
-          aiPrompt: a.useAi ? a.text : null,
           error: a.kind === 'CONNECT' && message.length > CONNECT_NOTE_LIMIT ? `Over ${CONNECT_NOTE_LIMIT} characters: shorten it before sending` : null,
         },
       });

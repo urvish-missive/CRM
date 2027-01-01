@@ -2,21 +2,19 @@ import type { Campaign, CampaignEnrollment, CampaignStep, Contact, Company, Send
 import { env } from '../config/env.js';
 import { logger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
-import { writeMessage } from './ai-writer.js';
 import { sendEmail } from './mailer.js';
 import { buildEmail, mergeFields } from './render.js';
 import { nextSendTime } from './schedule.js';
+import { followUpAt } from './campaign-people.js';
 import { campaignsFedByRules, findQuietLeads, leadEvent, runAutomations } from './automations.js';
 import { loadForSending, readStepAttachments } from './attachments.js';
 
 /**
  * Runs inside the API process every WORKER_INTERVAL_SECONDS:
  *  1. due campaign steps: sends emails, or puts LinkedIn messages in the rep's LinkedIn queue;
- *  2. LinkedIn queue items waiting for an AI draft;
- *  3. automation rules (see automations.ts).
+ *  2. automation rules (see automations.ts).
  * Each enrollment is claimed with a short lock first, so a second API process never sends twice.
  */
-const DAY = 24 * 60 * 60 * 1000;
 const LOCK_MS = 5 * 60 * 1000;
 const BATCH = 25;
 
@@ -32,7 +30,7 @@ export function startOutreachWorker() {
     if (running) return;
     running = true;
     // Each job on its own: a problem in one must not hold up the others.
-    for (const job of [findQuietLeads, runAutomations, runCampaignSteps, draftLinkedInMessages, completeFinishedCampaigns]) {
+    for (const job of [findQuietLeads, runAutomations, runCampaignSteps, completeFinishedCampaigns]) {
       try {
         await job();
       } catch (err) {
@@ -70,25 +68,55 @@ export async function runCampaignSteps(now = new Date()) {
       where: { id, status: 'ACTIVE', OR: [{ lockedUntil: null }, { lockedUntil: { lt: now } }] },
       data: { lockedUntil: new Date(Date.now() + LOCK_MS) },
     });
-    if (!claimed.count) continue;
-    const enrollment = await prisma.campaignEnrollment.findUnique({
-      where: { id },
-      include: {
-        campaign: { include: { steps: { orderBy: { position: 'asc' } }, sender: true, owner: { select: { name: true } } } },
-        contact: { include: { company: true } },
-      },
-    });
-    if (!enrollment) continue;
-    try {
-      await runStep(enrollment);
-    } catch (err) {
-      logger.error({ err, enrollmentId: id }, 'Campaign step failed');
-      await prisma.campaignEnrollment.update({
-        where: { id },
-        data: { lockedUntil: null, lastError: shortError(err), nextRunAt: new Date(Date.now() + 60 * 60 * 1000) },
-      });
-    }
+    if (claimed.count) await sendClaimed(id);
   }
+}
+
+/** Run the next step of an enrollment this process holds the lock of. */
+async function sendClaimed(id: string, byHand = false) {
+  const enrollment = await prisma.campaignEnrollment.findUnique({
+    where: { id },
+    include: {
+      campaign: { include: { steps: { orderBy: { position: 'asc' } }, sender: true, owner: { select: { name: true } } } },
+      contact: { include: { company: true } },
+    },
+  });
+  if (!enrollment) return;
+  // They replied, or the campaign was paused, while this one waited its turn
+  if (enrollment.status !== 'ACTIVE' || enrollment.campaign.status !== 'ACTIVE') {
+    await prisma.campaignEnrollment.updateMany({ where: { id }, data: { lockedUntil: null } });
+    return;
+  }
+  try {
+    await runStep(enrollment, byHand);
+  } catch (err) {
+    logger.error({ err, enrollmentId: id }, 'Campaign step failed');
+    await prisma.campaignEnrollment.updateMany({
+      where: { id },
+      data: { lockedUntil: null, lastError: shortError(err), nextRunAt: new Date(Date.now() + 60 * 60 * 1000) },
+    });
+  }
+}
+
+/**
+ * "Send now" on a campaign: claims each person whose next step is still the one shown on screen (so pressing it
+ * twice never sends twice), then sends in the background, also outside the campaign's sending hours.
+ */
+export async function sendNow(campaignId: string, people: { id: string; stepIndex: number }[]) {
+  const now = new Date();
+  const until = new Date(now.getTime() + LOCK_MS + people.length * 20_000);
+  const claimed: string[] = [];
+  for (const { id, stepIndex } of people) {
+    const r = await prisma.campaignEnrollment.updateMany({
+      where: { id, campaignId, stepIndex, status: 'ACTIVE', OR: [{ lockedUntil: null }, { lockedUntil: { lt: now } }] },
+      data: { lockedUntil: until },
+    });
+    if (r.count) claimed.push(id);
+  }
+  void (async () => {
+    for (const id of claimed) await sendClaimed(id, true);
+  })().catch((err) => logger.error({ err, campaignId }, 'Sending by hand failed'));
+  return claimed.length;
 }
 
 /** Move to the next step, or finish. `extra` records why a step was skipped. */
@@ -98,34 +126,15 @@ async function advance(e: Loaded, lastError: string | null = null) {
   await prisma.campaignEnrollment.update({
     where: { id: e.id },
     data: next
-      ? { stepIndex: nextIndex, nextRunAt: new Date(Date.now() + next.delayDays * DAY), lockedUntil: null, lastError }
+      ? { stepIndex: nextIndex, nextRunAt: followUpAt(next, new Date()), lockedUntil: null, lastError }
       : { stepIndex: nextIndex, status: 'COMPLETED', nextRunAt: null, lockedUntil: null, lastError },
   });
 }
 
-async function personalised(e: Loaded, step: CampaignStep) {
+/** The step's text with the contact's details filled in. */
+function personalised(e: Loaded, step: CampaignStep) {
   const senderName = e.campaign.sender?.fromName ?? e.campaign.owner?.name ?? '';
-  const merged = {
-    subject: mergeFields(step.subject ?? '', e.contact, senderName),
-    body: mergeFields(step.body, e.contact, senderName),
-  };
-  if (!step.aiPersonalize) return { ...merged, note: null };
-  try {
-    const written = await writeMessage({
-      workspaceId: e.campaign.workspaceId,
-      contactId: e.contactId,
-      channel: step.channel,
-      linkedinKind: step.linkedinKind,
-      baseSubject: merged.subject || null,
-      baseText: merged.body,
-      brief: e.campaign.aiBrief,
-      senderName,
-    });
-    return { subject: written.subject || merged.subject, body: written.body, note: null };
-  } catch (err) {
-    // Keep the sequence moving with the rep's own text, and show why AI was skipped.
-    return { ...merged, note: `AI personalisation failed, sent the template text instead: ${shortError(err)}` };
-  }
+  return { subject: mergeFields(step.subject ?? '', e.contact, senderName), body: mergeFields(step.body, e.contact, senderName) };
 }
 
 /** Write the campaign email on the contact's timeline: what went out, or why it didn't. */
@@ -152,7 +161,7 @@ async function noteCampaignEmail(e: Loaded, email: { subject: string; body: stri
   });
 }
 
-async function runStep(e: Loaded) {
+async function runStep(e: Loaded, byHand = false) {
   const step = e.campaign.steps[e.stepIndex];
   if (!step) {
     await prisma.campaignEnrollment.update({ where: { id: e.id }, data: { status: 'COMPLETED', nextRunAt: null, lockedUntil: null } });
@@ -173,7 +182,6 @@ async function runStep(e: Loaded) {
     if (step.linkedinKind === 'CONNECT' && e.contact.linkedinStatus !== 'NONE') {
       return advance(e, `Step ${step.position + 1} skipped: connection request already sent`);
     }
-    const msg = await personalised(e, step);
     await prisma.linkedInOutreach.create({
       data: {
         workspaceId: e.campaign.workspaceId,
@@ -182,15 +190,14 @@ async function runStep(e: Loaded) {
         assigneeId: e.contact.ownerId ?? e.campaign.ownerId,
         kind: step.linkedinKind ?? 'MESSAGE',
         status: 'READY',
-        message: msg.body,
-        error: msg.note,
+        message: personalised(e, step).body,
       },
     });
-    return advance(e, msg.note);
+    return advance(e);
   }
 
-  // Email step: only inside the campaign's sending days and hours.
-  const sendAt = nextSendTime(new Date(), e.campaign);
+  // Email step: only inside the campaign's sending days and hours, unless someone pressed "Send now".
+  const sendAt = byHand ? new Date() : nextSendTime(new Date(), e.campaign);
   if (sendAt.getTime() > Date.now() + 1000) {
     await prisma.campaignEnrollment.update({ where: { id: e.id }, data: { nextRunAt: sendAt, lockedUntil: null } });
     return;
@@ -220,7 +227,7 @@ async function runStep(e: Loaded) {
     return;
   }
 
-  const msg = await personalised(e, step);
+  const msg = personalised(e, step);
   const record = await prisma.emailMessage.create({
     data: {
       workspaceId: e.campaign.workspaceId,
@@ -252,46 +259,7 @@ async function runStep(e: Loaded) {
   }
   await noteCampaignEmail(e, { subject: record.subject, body: msg.body, files: fileNames });
   void leadEvent('OUTREACH_SENT', e.campaign.workspaceId, e.contactId);
-  await advance(e, msg.note);
-}
-
-/** LinkedIn queue items created with "Write with AI" are drafted here, a few at a time. */
-export async function draftLinkedInMessages() {
-  const items = await prisma.linkedInOutreach.findMany({
-    where: { status: 'DRAFTING' },
-    include: { assignee: { select: { name: true } }, campaign: { select: { aiBrief: true } } },
-    orderBy: { createdAt: 'asc' },
-    take: 10,
-  });
-  for (const item of items) {
-    // Claim the item by moving it on, so a slow AI call is never picked up twice.
-    const claimed = await prisma.linkedInOutreach.updateMany({
-      where: { id: item.id, status: 'DRAFTING', updatedAt: item.updatedAt },
-      data: { error: null },
-    });
-    if (!claimed.count) continue;
-    const contact = await prisma.contact.findUnique({ where: { id: item.contactId }, include: { company: true } });
-    if (!contact) continue;
-    const base = mergeFields(item.message, contact, item.assignee?.name ?? '');
-    try {
-      const written = await writeMessage({
-        workspaceId: item.workspaceId,
-        contactId: item.contactId,
-        channel: 'LINKEDIN',
-        linkedinKind: item.kind,
-        baseText: base || null,
-        instructions: item.aiPrompt,
-        brief: item.campaign?.aiBrief,
-        senderName: item.assignee?.name,
-      });
-      await prisma.linkedInOutreach.update({ where: { id: item.id }, data: { status: 'READY', message: written.body } });
-    } catch (err) {
-      await prisma.linkedInOutreach.update({
-        where: { id: item.id },
-        data: { status: 'READY', message: base, error: `AI draft failed, showing your template text: ${shortError(err)}` },
-      });
-    }
-  }
+  await advance(e);
 }
 
 /** A running campaign with nobody left in progress is finished, unless an automation keeps adding people to it. */

@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Briefcase, Building2, Linkedin, Mail, MessageSquareReply, Pencil, Phone, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowLeft, Briefcase, Building2, Linkedin, Mail, MessageSquareReply, Pencil, Phone, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge, Detail, LifecycleBadge, OwnerCell, PageLoader } from '@/components/ui';
-import { LinkedInStatusBadge } from '@/features/email/outreach';
-import { AiWriterModal } from '@/features/ai/AiWriterModal';
+import { CampaignTags, LinkedInStatusBadge } from '@/features/email/outreach';
 import { usePermissions } from '@/hooks/usePermissions';
 import { formatDate, getErrorMessage, personName } from '@/lib/utils';
 import { ActivityPanel } from '@/features/activities/ActivityPanel';
@@ -23,7 +22,6 @@ export default function ContactDetailPage() {
   const [remove] = useDeleteContactMutation();
   const [markReplied, { isLoading: marking }] = useMarkRepliedMutation();
   const [editing, setEditing] = useState(false);
-  const [aiOpen, setAiOpen] = useState(false);
 
   // Seeing the contact is seeing their reply.
   const { data: notifications } = useGetNotificationsQuery();
@@ -82,6 +80,7 @@ export default function ContactDetailPage() {
               <LinkedInStatusBadge status={contact.linkedinStatus} />
               {contact.doNotContact && <Badge tone="red">Do not contact</Badge>}
               {contact.unsubscribedAt && <Badge tone="red">Unsubscribed from email</Badge>}
+              <CampaignTags campaigns={contact.campaigns} max={5} />
             </div>
             <p className="text-sm text-slate-500">
               {[contact.jobTitle, contact.company?.name].filter(Boolean).join(' at ') || 'No company'}
@@ -89,9 +88,6 @@ export default function ContactDetailPage() {
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button className="btn-primary" onClick={() => setAiOpen(true)}>
-            <Sparkles className="h-4 w-4" /> Write with AI
-          </button>
           {contact.linkedinUrl && (
             <a className="btn-secondary" href={contact.linkedinUrl} target="_blank" rel="noopener noreferrer">
               <Linkedin className="h-4 w-4" /> LinkedIn
@@ -178,7 +174,6 @@ export default function ContactDetailPage() {
         </div>
       </div>
 
-      <AiWriterModal open={aiOpen} onClose={() => setAiOpen(false)} contact={contact} />
       <ContactFormModal open={editing} onClose={() => setEditing(false)} contact={contact} />
     </div>
   );

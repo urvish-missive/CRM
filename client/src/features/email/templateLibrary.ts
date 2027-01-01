@@ -1,4 +1,4 @@
-import type { CampaignStep, StepChannel } from '@/types';
+import type { StepChannel } from '@/types';
 
 /**
  * Ready-made texts that ship with the app. {{firstName}} etc. are filled in per contact.
@@ -204,43 +204,5 @@ It's been a while since we last spoke. Since then we've [[what's new: feature, r
 Has anything changed on your side around [[topic]]?
 
 {{senderName}}`,
-  },
-];
-
-const t = (key: string) => templateLibrary.find((x) => x.key === key)!;
-const email = (key: string, delayDays: number): Omit<CampaignStep, 'id'> => ({
-  channel: 'EMAIL',
-  linkedinKind: null,
-  delayDays,
-  subject: t(key).subject,
-  body: t(key).body,
-  aiPersonalize: false,
-});
-
-/** Ready-made sequences offered when creating a campaign. */
-export const sequenceLibrary: { key: string; name: string; description: string; steps: Omit<CampaignStep, 'id'>[] }[] = [
-  {
-    key: 'blank',
-    name: 'Blank',
-    description: 'One empty email to write yourself.',
-    steps: [{ channel: 'EMAIL', linkedinKind: null, delayDays: 0, subject: '', body: 'Hi {{firstName|there}},\n\n\n\n{{senderName}}', aiPersonalize: false }],
-  },
-  {
-    key: 'cold-4',
-    name: 'Cold email, 4 steps',
-    description: 'Intro, bump after 3 days, value email after 4 more, last email after 5 more.',
-    steps: [email('cold-problem', 0), email('fu-bump', 3), email('fu-value', 4), email('fu-breakup', 5)],
-  },
-  {
-    key: 'event-3',
-    name: 'Event follow-up, 3 steps',
-    description: 'For people you met at an event: thanks, a meeting ask, and a last nudge.',
-    steps: [email('event-met', 0), email('meet-request', 3), email('fu-breakup', 5)],
-  },
-  {
-    key: 'reengage-2',
-    name: 'Re-engage old leads, 2 steps',
-    description: 'For leads that went quiet or asked to talk later.',
-    steps: [email('re-holiday', 0), email('fu-breakup', 6)],
   },
 ];

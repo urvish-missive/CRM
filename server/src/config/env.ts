@@ -71,14 +71,10 @@ const schema = z.object({
   /** Signs tracking and unsubscribe links so they can't be forged. */
   TRACKING_SECRET: blankAsUnset(z.string().min(16, 'TRACKING_SECRET must be at least 16 characters')),
 
-  /** Claude API key for AI-written messages. Optional: without it, AI buttons explain how to set it up. */
-  ANTHROPIC_API_KEY: z.string().optional(),
-  AI_MODEL: z.string().default('claude-opus-5-5'),
-
   /** Apollo.io API key: fills in a contact from a LinkedIn link. Optional: without it only the name is filled. */
   APOLLO_API_KEY: z.string().optional(),
 
-  /** The background sender (campaign steps, AI drafts). Turn off to run the API without sending anything. */
+  /** The background sender (campaign emails, automations). Turn off to run the API without sending anything. */
   WORKER_ENABLED: z
     .enum(['true', 'false'])
     .default('true')
@@ -100,7 +96,6 @@ export const env = {
   ...parsed.data,
   CLIENT_URL: parsed.data.CLIENT_URL.replace(/\/+$/, ''),
   PUBLIC_API_URL: parsed.data.PUBLIC_API_URL.replace(/\/+$/, ''),
-  ANTHROPIC_API_KEY: parsed.data.ANTHROPIC_API_KEY?.trim() || undefined,
   APOLLO_API_KEY: parsed.data.APOLLO_API_KEY?.trim() || undefined,
 };
 

@@ -6,7 +6,7 @@ import { AppError, notFound } from '../../lib/errors.js';
 import { canUseMailbox, ownRecords, requireRole, userSummary } from '../../lib/access.js';
 import { idParam, pageMeta, paginate, parse } from '../../lib/validate.js';
 import { currentUser, type AuthUser } from '../../middleware/auth.js';
-import { CONNECT_NOTE_LIMIT } from '../../services/ai-writer.js';
+import { CONNECT_NOTE_LIMIT } from '../../lib/linkedin.js';
 import { actionsSchema, conditionsSchema, sweepSoon, type AutomationAction } from '../../services/automations.js';
 
 /**
@@ -41,7 +41,7 @@ async function check(me: AuthUser, b: Pick<Body, 'trigger' | 'conditions' | 'act
       const u = await prisma.user.findFirst({ where: { id: a.ownerId, workspaceId, active: true }, select: { id: true } });
       if (!u) throw bad('Choose an active teammate');
     }
-    if (a.type === 'QUEUE_LINKEDIN' && a.kind === 'CONNECT' && !a.useAi && a.text.length > CONNECT_NOTE_LIMIT) {
+    if (a.type === 'QUEUE_LINKEDIN' && a.kind === 'CONNECT' && a.text.length > CONNECT_NOTE_LIMIT) {
       throw bad(`LinkedIn connection notes can be at most ${CONNECT_NOTE_LIMIT} characters`);
     }
   }

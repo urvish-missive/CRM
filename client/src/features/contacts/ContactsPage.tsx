@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Linkedin, Pencil, Plus, Search, Trash2, Upload, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge, EmptyState, PageHeader, PageLoader, Pagination, Spinner, lifecycleSelectClass } from '@/components/ui';
@@ -20,6 +20,7 @@ import {
 } from './contactsApi';
 import { OwnerFilter } from '@/components/pickers';
 import { AddToCampaignModal } from '@/features/email/AddToCampaignModal';
+import { CampaignFilter, CampaignTags } from '@/features/email/outreach';
 import { ContactFormModal } from './ContactFormModal';
 import { WhatsAppLink } from './WhatsAppLink';
 import { ImportContactsModal } from './ImportContactsModal';
@@ -34,6 +35,8 @@ export default function ContactsPage() {
   const [source, setSource] = useState('');
   const [ownerId, setOwnerId] = useState('');
   const [country, setCountry] = useState('');
+  const [campaign, setCampaign] = useState('');
+  const navigate = useNavigate();
   const [sort, setSort] = useState<{ by: ContactSort; dir: SortDir }>({ by: 'added', dir: 'desc' });
   const changeSort = (next: typeof sort) => {
     setSort(next);
@@ -74,6 +77,7 @@ export default function ContactsPage() {
     source,
     country,
     ownerId,
+    campaign,
     sort: sort.by,
     dir: sort.dir,
   });
@@ -82,7 +86,7 @@ export default function ContactsPage() {
   useEffect(() => {
     setPage(1);
     setSelected(new Set());
-  }, [debouncedSearch, lifecycle, source, country, ownerId]);
+  }, [debouncedSearch, lifecycle, source, country, ownerId, campaign]);
 
   const rows = useMemo(() => data?.data ?? [], [data]);
   const selectable = rows.filter((r) => canEdit(r.ownerId));
@@ -140,6 +144,8 @@ export default function ContactsPage() {
     if (!value || !ids.length) return;
     if (value === 'campaign') {
       setAddingToCampaign(true);
+    } else if (value === 'new-campaign') {
+      navigate('/email?c=new', { state: { contactIds: ids } });
     } else if (value === 'delete') {
       if (
         await confirmDialog({
@@ -208,12 +214,14 @@ export default function ContactsPage() {
               </option>
             ))}
           </select>
+          <CampaignFilter className="w-auto max-w-[16rem]" value={campaign} onChange={setCampaign} />
           <OwnerFilter value={ownerId} onChange={setOwnerId} />
           {ids.length > 0 && (
             <select className="input w-auto" value="" disabled={bulkBusy} onChange={(e) => void onBulk(e.target.value)} aria-label="Bulk actions">
               <option value="">{ids.length} selected…</option>
-              <optgroup label="Outreach">
-                <option value="campaign">Add to email campaign…</option>
+              <optgroup label="Email">
+                <option value="new-campaign">New campaign with them…</option>
+                <option value="campaign">Add to a campaign…</option>
               </optgroup>
               <optgroup label="Set stage">
                 {Object.entries(lifecycleLabels).map(([k, v]) => (
@@ -246,7 +254,7 @@ export default function ContactsPage() {
         ) : !rows.length ? (
           <EmptyState
             icon={Users}
-            title={debouncedSearch || lifecycle || source || country || ownerId ? 'No matching contacts' : 'No contacts yet'}
+            title={debouncedSearch || lifecycle || source || country || ownerId || campaign ? 'No matching contacts' : 'No contacts yet'}
             description="Add contacts one by one, or import a CSV from your spreadsheet or old CRM."
             action={
               <button className="btn-primary" onClick={() => setFormOpen(true)}>
@@ -270,6 +278,7 @@ export default function ContactsPage() {
                   <SortHeader label="Name" column="name" sort={sort} onSort={changeSort} />
                   <SortHeader label="Company" column="company" sort={sort} onSort={changeSort} />
                   <SortHeader label="Stage" column="stage" sort={sort} onSort={changeSort} />
+                  <th>Campaign</th>
                   <SortHeader label="Phone" column="phone" sort={sort} onSort={changeSort} />
                   <SortHeader label="Country" column="country" sort={sort} onSort={changeSort} />
                   <SortHeader label="Added" column="added" sort={sort} onSort={changeSort} first="desc" />
@@ -337,6 +346,11 @@ export default function ContactsPage() {
                         {saving === c.id && <Spinner />}
                       </div>
                     </td>
+                    <td>
+                      <div className="flex items-center gap-1">
+                        {c.campaigns?.length ? <CampaignTags campaigns={c.campaigns} max={1} /> : <span className="text-slate-400">—</span>}
+                      </div>
+                    </td>
                     <td className="whitespace-nowrap">
                       {c.phone ? (
                         <div className="flex items-center gap-1.5">
@@ -392,7 +406,7 @@ export default function ContactsPage() {
 
       <ContactFormModal open={formOpen} onClose={() => setFormOpen(false)} />
       <ContactFormModal open={Boolean(editing)} onClose={() => setEditing(null)} contact={editing} />
-      {addingToCampaign && <AddToCampaignModal open contactIds={ids} onClose={() => setAddingToCampaign(false)} />}
+      {addingToCampaign && <AddToCampaignModal contactIds={ids} onClose={() => setAddingToCampaign(false)} />}
       <ImportContactsModal open={importOpen} onClose={() => setImportOpen(false)} />
     </div>
   );

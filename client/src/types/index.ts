@@ -169,10 +169,21 @@ export interface Contact {
   companyId: string | null;
   company: (Option & { country?: string | null }) | null;
   dealCount: number;
+  /** Campaigns this contact is in, newest first. */
+  campaigns?: ContactCampaign[];
   createdAt: string;
   updatedAt: string;
   /** Sent with the contacts list and the contact page. */
   score?: LeadScore;
+}
+
+export interface ContactCampaign {
+  id: string;
+  name: string;
+  ownerId: string | null;
+  campaignStatus: CampaignStatus;
+  status: EnrollmentStatus;
+  emailed: boolean;
 }
 
 export interface LeadScore {
@@ -221,7 +232,7 @@ export type AutomationAction =
   | { type: 'SET_STAGE'; stage: LifecycleStage }
   | { type: 'FOLLOW_UP'; subject: string; days: number }
   | { type: 'ADD_TO_CAMPAIGN'; campaignId: string }
-  | { type: 'QUEUE_LINKEDIN'; kind: LinkedInKind; useAi: boolean; text: string }
+  | { type: 'QUEUE_LINKEDIN'; kind: LinkedInKind; /** Only in old rules: the text was a brief for the AI. */ useAi?: boolean; text: string }
   | { type: 'ASSIGN_OWNER'; ownerId: string }
   | { type: 'STOP_OUTREACH' };
 
@@ -489,10 +500,10 @@ export interface CampaignStep {
   id?: string;
   channel: StepChannel;
   linkedinKind: LinkedInKind | null;
+  /** Days after the email before it; -1 when it is sent by hand. */
   delayDays: number;
   subject: string | null;
   body: string;
-  aiPersonalize: boolean;
   /** Files sent with an email step; inline images show inside the email. */
   attachments?: StepAttachment[] | null;
 }
@@ -529,7 +540,6 @@ export interface Campaign {
   id: string;
   name: string;
   status: CampaignStatus;
-  aiBrief: string | null;
   ownerId: string | null;
   owner: UserSummary | null;
   senderId: string | null;
@@ -558,13 +568,16 @@ export interface Enrollment {
 }
 
 export interface CampaignDetail extends Campaign {
+  /** How many of the emails somebody already got. */
+  stepsReached: number;
+  /** Number of people whose next email is the first, follow-up 1, 2... */
+  waitingFor: number[];
   enrollments: Paginated<Enrollment>;
 }
 
 export interface CampaignInput {
   name: string;
   senderId?: string | null;
-  aiBrief?: string | null;
   steps?: Omit<CampaignStep, 'id'>[];
   sendDays?: string;
   sendFrom?: number;
@@ -575,15 +588,5 @@ export interface CampaignInput {
 
 export interface ContactSelection {
   contactIds?: string[];
-  filter?: { search?: string; lifecycle?: LifecycleStage; ownerId?: string; companyId?: string; linkedinStatus?: LinkedInStatus };
-}
-
-export interface AiWriteInput {
-  contactId: string;
-  channel: StepChannel;
-  linkedinKind?: LinkedInKind | null;
-  goal?: string | null;
-  tone?: string | null;
-  instructions?: string | null;
-  dealId?: string | null;
+  filter?: { search?: string; lifecycle?: LifecycleStage; ownerId?: string; companyId?: string; source?: string; campaign?: string; emailable?: boolean };
 }

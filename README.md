@@ -1,8 +1,8 @@
 # Sales CRM
 
 A self-hosted CRM for a sales team: one shared workspace with roles, companies, contacts, a drag-and-drop deal
-pipeline, calls/meetings/notes/tasks on every record, a sales dashboard, email campaigns and
-an AI message writer.
+pipeline, calls/meetings/notes/tasks on every record, a sales dashboard and
+email campaigns.
 
 > This project used to be **Mailflow**, an email-automation app. That version is saved in Git under the tag
 > `mailflow-email-app` (`git checkout mailflow-email-app` to see it).
@@ -47,15 +47,15 @@ an AI message writer.
   days to close, for this week, month, quarter, year or custom dates; won-by-month and forecast-by-month chart; pipeline by stage;
   team leaderboard.
 
-- **Email campaigns** (`/email`): one email or a sequence of steps with a wait in days
-  before each. Sent from a rep's own mailbox over SMTP, with merge fields (`{{firstName|there}}`), optional AI
-  personalisation per contact, open and click tracking, and an unsubscribe link in every email. Mark a contact as
-  replied to stop their sequence (done automatically for connected mailboxes, see *Email replies*). Add contacts from inside a campaign or by
-  ticking them on **Contacts**.
+- **Email campaigns** (`/email`): choose people, write the first email and up to nine follow-ups, each from its own
+  template, and start. A follow-up goes out a number of days after the email before it, or waits until you send it by
+  hand (tick people in the campaign, **Send next email now**). Whoever replies gets no more follow-ups (found automatically
+  in connected mailboxes, see *Email replies*, or marked by hand). The people list filters by No reply / Replied /
+  Stopped and by next email. Everyone in a campaign carries its name as a tag on **Contacts**, where you can filter by
+  campaign, by reply, or by *Not in a campaign yet*. Follow-ups and people can also be added later. Merge fields
+  (`{{firstName|there}}`), open and click tracking, and an unsubscribe link in every email.
 - **Email setup** (`/email/setup`): connect mailboxes (presets for Gmail, Microsoft 365, Hostinger and Zoho; passwords
   are stored encrypted), a daily sending limit per mailbox, a Test button, and reusable email templates.
-- **AI writer**: "Write with AI" on a contact writes an email, connection note or LinkedIn message from what the CRM
-  knows about the person. Needs an Anthropic API key (see below).
 
 ## Quick start
 
@@ -80,15 +80,13 @@ the old Mailflow tables will not accept it with `migrate deploy`. Point `DATABAS
 (recommended), or, if you no longer need the old email data, reset the old one with
 `node prisma/with-env.mjs migrate reset` run inside the `server` folder (this **deletes all data** in that database).
 
-### Email, tracking and AI settings (server/.env)
+### Email, and tracking settings (server/.env)
 
 | Variable | What it is for |
 | --- | --- |
 | `ENCRYPTION_KEY` | Required to save mailbox passwords. 64 hex characters: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
 | `TRACKING_SECRET` | Signs open/click/unsubscribe links (defaults to `JWT_SECRET`). |
 | `PUBLIC_API_URL` | Public address of the API, used in tracking and unsubscribe links. Must be reachable from the internet in production, or opens and clicks are not recorded. |
-| `ANTHROPIC_API_KEY` | Turns on the AI writer. Create one in the Claude Console. On your own computer you can run `ant auth login` instead. |
-| `AI_MODEL` | Defaults to `claude-opus-5-5`. |
 | `WORKER_ENABLED`, `WORKER_INTERVAL_SECONDS` | The background sender that runs campaign steps (on, every 30 s). |
 
 ## Project layout
@@ -100,8 +98,8 @@ server/
   prisma/seed.ts            demo data
   src/lib/access.ts         role and ownership rules
   src/modules/*             auth, team, workspace (settings + stages), companies, contacts, deals, activities,
-                            dashboard, email (senders, templates, campaigns, tracking), ai
-  src/services/             mailer, merge fields, tracking links, AI writer, outreach worker
+                            dashboard, email (senders, templates, campaigns, tracking)
+  src/services/             mailer, merge fields, tracking links, outreach worker
 client/src/
   features/*                one folder per area: RTK Query slice + pages
   components/pickers.tsx    owner, company, contact and stage pickers
@@ -112,7 +110,7 @@ client/src/
 
 Set `NODE_ENV=production`, `DATABASE_URL`, a long random `JWT_SECRET`, and `CLIENT_URL` (your site's `https://`
 URL; invite links point there). For email campaigns also set `ENCRYPTION_KEY` and `PUBLIC_API_URL` (your site's
-`https://` URL), and `ANTHROPIC_API_KEY` for the AI writer. `npm run build` then `npm start`: the API serves the
+`https://` URL). `npm run build` then `npm start`: the API serves the
 built web app and runs the campaign sender. Run a single instance of the app.
 
 ## Lead scores and automations

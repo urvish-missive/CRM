@@ -1,25 +1,22 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, BookOpen, CheckCircle2, FileText, Mail, Pencil, Plus, Send, Server, Trash2, XCircle } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, FileText, Mail, Pencil, Plus, Send, Server, Trash2, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge, EmptyState, Field, HelpTip, Modal, OwnerCell, PageHeader, PageLoader, PasswordInput, Spinner } from '@/components/ui';
 import { usePermissions } from '@/hooks/usePermissions';
 import { cn, formatDate, getErrorMessage } from '@/lib/utils';
-import type { MessageTemplate, SenderAccount, SenderInput, StepChannel } from '@/types';
+import type { MessageTemplate, SenderAccount, SenderInput } from '@/types';
 import {
   useCreateSenderMutation,
-  useCreateTemplateMutation,
   useDeleteSenderMutation,
   useDeleteTemplateMutation,
   useGetSendersQuery,
   useGetTemplatesQuery,
   useTestSenderMutation,
   useUpdateSenderMutation,
-  useUpdateTemplateMutation,
 } from './emailApi';
-import { CONNECT_NOTE_LIMIT, MessageEditor } from './outreach';
+import { TemplateFormModal } from './TemplateFormModal';
 import { MailboxReplies } from './MailboxReplies';
-import { placeholdersIn, templateLibrary, type LibraryTemplate } from './templateLibrary';
 import { confirmDialog } from '@/components/ui/ConfirmDialog';
 
 type Tab = 'senders' | 'templates';
@@ -339,102 +336,51 @@ function Templates() {
   const { canEditTemplate } = usePermissions();
   const { data: templates = [], isLoading } = useGetTemplatesQuery({ channel: 'EMAIL' });
   const [editing, setEditing] = useState<MessageTemplate | null | 'new'>(null);
-  const [seed, setSeed] = useState<LibraryTemplate | null>(null);
-  const [view, setView] = useState<'mine' | 'library'>('mine');
   const [remove] = useDeleteTemplateMutation();
-  const categories = [...new Set(templateLibrary.map((t) => t.category))];
-  const views = [
-    ['mine', 'Your templates', FileText],
-    ['library', 'Ready-made (' + templateLibrary.length + ')', BookOpen],
-  ] as const;
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-lg bg-slate-100 p-1 text-sm">
-            {views.map(([key, label, Icon]) => (
-              <button
-                key={key}
-                onClick={() => setView(key)}
-                className={cn(
-                  'flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium',
-                  view === key ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800',
-                )}
-              >
-                <Icon className="h-4 w-4" /> {label}
-              </button>
-            ))}
-          </div>
-        </div>
+        <p className="text-sm text-slate-500">Write an email once, then choose it for the first email or a follow-up of any campaign. Your team shares these.</p>
         <button className="btn-primary" onClick={() => setEditing('new')}>
           <Plus className="h-4 w-4" /> New template
         </button>
       </div>
-      {view === 'library' ? (
-        <div className="space-y-6">
-          <p className="text-sm text-slate-500">
-            Proven starting points. Click <b>Use this</b>, replace the parts in [[double brackets]] with your own words, and save it to your
-            templates. You can also pick these straight from a campaign step, or start a new campaign from a ready-made sequence.
-          </p>
-          {categories.map((cat) => (
-            <section key={cat}>
-              <h3 className="mb-2 text-sm font-semibold text-slate-900">{cat}</h3>
-              <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                {templateLibrary
-                  .filter((t) => t.category === cat)
-                  .map((t) => (
-                    <div key={t.key} className="card flex flex-col p-5">
-                      <div className="flex items-start justify-between gap-2">
-                        <h4 className="font-semibold text-slate-900">{t.name}</h4>
-                      </div>
-                      {t.subject && <p className="mt-1 text-sm font-medium text-slate-700">{t.subject}</p>}
-                      <p className="mt-2 line-clamp-5 flex-1 whitespace-pre-line text-sm text-slate-600">{t.body}</p>
-                      <button className="btn-secondary btn-sm mt-3 self-start" onClick={() => setSeed(t)}>
-                        <Plus className="h-4 w-4" /> Use this
-                      </button>
-                    </div>
-                  ))}
-              </div>
-            </section>
-          ))}
-        </div>
-      ) : isLoading ? (
+      {isLoading ? (
         <PageLoader />
       ) : !templates.length ? (
         <div className="card">
           <EmptyState
             icon={FileText}
             title="No templates yet"
-            description="Save texts your team reuses, or start from one of the ready-made templates."
+            description="Write your own, or start from a ready-made one."
             action={
-              <button className="btn-secondary" onClick={() => setView('library')}>
-                <BookOpen className="h-4 w-4" /> Browse ready-made templates
+              <button className="btn-primary" onClick={() => setEditing('new')}>
+                <Plus className="h-4 w-4" /> New template
               </button>
             }
           />
         </div>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {templates.map((t) => (
             <div key={t.id} className="card flex flex-col p-5">
-              <div className="flex items-start justify-between gap-2">
-                <h3 className="font-semibold text-slate-900">{t.name}</h3>
-              </div>
+              <h3 className="font-semibold text-slate-900">{t.name}</h3>
               {t.subject && <p className="mt-1 text-sm font-medium text-slate-700">{t.subject}</p>}
               <p className="mt-2 line-clamp-4 flex-1 whitespace-pre-line text-sm text-slate-600">{t.body}</p>
-              <div className="mt-3 flex items-center gap-2 text-xs text-slate-400">
+              <div className="mt-3 flex items-center gap-2 text-xs text-slate-500">
                 {t.createdBy?.name} · {formatDate(t.updatedAt, false)}
                 {canEditTemplate(t.createdById) && (
                   <span className="ml-auto flex gap-1">
-                    <button className="btn-ghost btn-sm" onClick={() => setEditing(t)} aria-label="Edit template">
+                    <button className="btn-ghost btn-sm" onClick={() => setEditing(t)} aria-label={`Edit ${t.name}`} title="Edit">
                       <Pencil className="h-4 w-4" />
                     </button>
                     <button
-                      className="btn-ghost btn-sm"
-                      aria-label="Delete template"
+                      className="btn-ghost btn-sm text-red-600"
+                      aria-label={`Delete ${t.name}`}
+                      title="Delete"
                       onClick={async () => {
-                        if (!(await confirmDialog({ title: `Delete "${t.name}"?`, message: 'This cannot be undone.' }))) return;
+                        if (!(await confirmDialog({ title: `Delete "${t.name}"?`, message: 'Campaigns that used it keep their text. This cannot be undone.' }))) return;
                         try {
                           await remove(t.id).unwrap();
                         } catch (err) {
@@ -451,86 +397,8 @@ function Templates() {
           ))}
         </div>
       )}
-      <TemplateFormModal key={editing === 'new' ? 'new' : editing?.id} open={editing !== null} template={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />
-      {seed && <TemplateFormModal key={seed.key} open template={null} seed={seed} onClose={() => setSeed(null)} onSaved={() => setView('mine')} />}
+      {editing && <TemplateFormModal template={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
     </div>
-  );
-}
-
-function TemplateFormModal({
-  open,
-  onClose,
-  template,
-  seed,
-  onSaved,
-}: {
-  open: boolean;
-  onClose: () => void;
-  template: MessageTemplate | null;
-  seed?: LibraryTemplate;
-  onSaved?: () => void;
-}) {
-  const [name, setName] = useState(template?.name ?? seed?.name ?? '');
-  const [channel] = useState<StepChannel>(template?.channel ?? seed?.channel ?? 'EMAIL');
-  const [subject, setSubject] = useState(template?.subject ?? seed?.subject ?? '');
-  const [body, setBody] = useState(template?.body ?? seed?.body ?? '');
-  const todo = placeholdersIn(channel === 'EMAIL' ? subject : null, body);
-  const [create, { isLoading: creating }] = useCreateTemplateMutation();
-  const [update, { isLoading: updating }] = useUpdateTemplateMutation();
-  const submit = async () => {
-    const data = { name: name.trim(), channel, subject: channel === 'EMAIL' ? subject.trim() || null : null, body };
-    try {
-      if (template) await update({ id: template.id, ...data }).unwrap();
-      else await create(data).unwrap();
-      toast.success(todo.length ? 'Template saved. Fill in the [[bracketed]] parts before a campaign uses it.' : 'Template saved');
-      onSaved?.();
-      onClose();
-    } catch (err) {
-      toast.error(getErrorMessage(err));
-    }
-  };
-  return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      size="lg"
-      title={template ? 'Edit template' : seed ? 'Use a ready-made template' : 'New template'}
-      footer={
-        <>
-          <button className="btn-secondary" onClick={onClose}>
-            Cancel
-          </button>
-          <button className="btn-primary" onClick={submit} disabled={creating || updating || !name.trim() || !body.trim()}>
-            {(creating || updating) && <Spinner />} Save
-          </button>
-        </>
-      }
-    >
-      <div className="space-y-4">
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Name" htmlFor="tp-name">
-            <input id="tp-name" className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} />
-          </Field>
-        </div>
-        {channel === 'EMAIL' && (
-          <Field label="Subject" htmlFor="tp-subject">
-            <input id="tp-subject" className="input" value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={255} />
-          </Field>
-        )}
-        <Field label="Message" htmlFor="tp-body" hint="Plain text. {{firstName|there}} uses &quot;there&quot; when the first name is empty.">
-          <MessageEditor id="tp-body" value={body} onChange={setBody} rows={10} limit={channel === 'LINKEDIN' ? CONNECT_NOTE_LIMIT : undefined} />
-        </Field>
-        {todo.length > 0 && <PlaceholderNote items={todo} />}
-      </div>
-    </Modal>
-  );
-}
-
-export function PlaceholderNote({ items }: { items: string[] }) {
-  return (
-    <p className="rounded-md bg-amber-50 p-2 text-xs text-amber-800">
-      Replace these with your own words: {items.join(', ')}. A campaign won't start while any are left.
-    </p>
   );
 }
 

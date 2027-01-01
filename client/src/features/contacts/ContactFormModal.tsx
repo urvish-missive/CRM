@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Linkedin, Sparkles, X } from 'lucide-react';
+import { Linkedin, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Field, Modal, Spinner } from '@/components/ui';
 import { CompanyPicker, OwnerSelect } from '@/components/pickers';
@@ -195,7 +195,7 @@ export function ContactFormModal({
         {!contact && (
           <div className="rounded-lg bg-brand-50 p-3 ring-1 ring-brand-100 sm:col-span-2">
             <label htmlFor="c-li-fill" className="mb-1.5 flex items-center gap-1.5 text-sm font-medium text-brand-900">
-              <Sparkles className="h-4 w-4" /> Paste a LinkedIn profile link to fill this in
+              <Linkedin className="h-4 w-4" /> Paste a LinkedIn profile link to fill this in
             </label>
             <div className="flex gap-2">
               <div className="relative flex-1">
@@ -228,7 +228,7 @@ export function ContactFormModal({
                   void fillFromLinkedIn(form.linkedinUrl).then(() => undefined);
                 }}
               >
-                {lookingUp ? <Spinner /> : <Sparkles className="h-4 w-4" />} Fill in
+                {lookingUp ? <Spinner /> : <Linkedin className="h-4 w-4" />} Fill in
               </button>
             </div>
             {lookingUp && <p className="mt-1.5 text-xs text-slate-500">Looking up the profile…</p>}

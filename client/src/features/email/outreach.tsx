@@ -1,8 +1,12 @@
 import { useRef, type ChangeEvent } from 'react';
+import { Link } from 'react-router-dom';
+import { Mail, Reply } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge, type Tone } from '@/components/ui';
+import { usePermissions } from '@/hooks/usePermissions';
 import { cn } from '@/lib/utils';
-import type { CampaignStatus, EnrollmentStatus, LinkedInStatus } from '@/types';
+import { useGetCampaignsQuery } from './emailApi';
+import type { CampaignStatus, ContactCampaign, EnrollmentStatus, LinkedInStatus } from '@/types';
 
 export const MERGE_FIELDS = [
   { key: 'firstName', label: 'First name' },
@@ -102,17 +106,77 @@ export const CampaignStatusBadge = ({ status }: { status: CampaignStatus }) => (
 );
 
 const enrollmentTones: Record<EnrollmentStatus, [Tone, string]> = {
-  ACTIVE: ['teal', 'In progress'],
-  COMPLETED: ['blue', 'All steps done'],
+  ACTIVE: ['amber', 'No reply yet'],
+  COMPLETED: ['blue', 'No reply, all emails sent'],
   REPLIED: ['green', 'Replied'],
   STOPPED: ['gray', 'Stopped'],
   UNSUBSCRIBED: ['red', 'Unsubscribed'],
   FAILED: ['red', 'Failed'],
 };
-export const enrollmentLabels = Object.fromEntries(Object.entries(enrollmentTones).map(([k, v]) => [k, v[1]])) as Record<EnrollmentStatus, string>;
-export const EnrollmentBadge = ({ status }: { status: EnrollmentStatus }) => (
-  <Badge tone={enrollmentTones[status][0]}>{enrollmentTones[status][1]}</Badge>
-);
+export const EnrollmentBadge = ({ status, emailed = true }: { status: EnrollmentStatus; emailed?: boolean }) =>
+  status === 'ACTIVE' && !emailed ? (
+    <Badge>Not emailed yet</Badge>
+  ) : (
+    <Badge tone={enrollmentTones[status][0]}>{enrollmentTones[status][1]}</Badge>
+  );
+
+/** "First email", "Follow-up 1", "Follow-up 2"... */
+export const emailName = (i: number) => (i === 0 ? 'First email' : `Follow-up ${i}`);
+
+/** The campaigns a contact is in, as tags: green once they replied, grey until the first email went out. */
+export function CampaignTags({ campaigns = [], max = 2 }: { campaigns?: ContactCampaign[]; max?: number }) {
+  const { canEdit } = usePermissions();
+  return (
+    <>
+      {campaigns.slice(0, max).map((c) => {
+        const [tone, label] = c.status === 'ACTIVE' && !c.emailed ? (['gray', 'Not emailed yet'] as const) : enrollmentTones[c.status];
+        const tag = (
+          <Badge tone={tone} className="max-w-[11rem]">
+            {c.status === 'REPLIED' ? <Reply className="h-3 w-3 shrink-0" /> : <Mail className="h-3 w-3 shrink-0" />}
+            <span className="truncate">{c.name}</span>
+          </Badge>
+        );
+        const title = `${c.name}: ${label}`;
+        return canEdit(c.ownerId) ? (
+          <Link key={c.id} to={`/email?c=${c.id}`} title={title}>
+            {tag}
+          </Link>
+        ) : (
+          <span key={c.id} title={title}>
+            {tag}
+          </span>
+        );
+      })}
+      {campaigns.length > max && (
+        <span className="text-xs text-slate-500" title={campaigns.slice(max).map((c) => c.name).join(', ')}>
+          +{campaigns.length - max}
+        </span>
+      )}
+    </>
+  );
+}
+
+/** Filter contacts by campaign. */
+export function CampaignFilter({ id, value, onChange, className }: { id?: string; value: string; onChange: (v: string) => void; className?: string }) {
+  const { data: campaigns = [] } = useGetCampaignsQuery();
+  return (
+    <select id={id} className={cn('input', className)} value={value} onChange={(e) => onChange(e.target.value)} aria-label="Campaign">
+      <option value="">All campaigns</option>
+      <option value="none">Not in a campaign yet</option>
+      <option value="noreply">Emailed, no reply</option>
+      <option value="replied">Replied</option>
+      {campaigns.length > 0 && (
+        <optgroup label="In campaign">
+          {campaigns.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </optgroup>
+      )}
+    </select>
+  );
+}
 
 export const pct = (part: number, whole: number) => (whole ? `${Math.round((part / whole) * 100)}%` : '—');
 

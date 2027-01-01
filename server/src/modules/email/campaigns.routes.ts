@@ -6,15 +6,17 @@ import { idParam, optionalId, optionalText, pageMeta, paginate, parse } from '..
 import { AppError, notFound } from '../../lib/errors.js';
 import { assertCanEdit, canUseMailbox, forbidden, ownRecords, userSummary } from '../../lib/access.js';
 import { currentUser, type AuthUser } from '../../middleware/auth.js';
-import { mergeFields } from '../../services/render.js';
-import { firstRunAt, isValidTimeZone } from '../../services/schedule.js';
+import { isValidTimeZone } from '../../services/schedule.js';
 import { campaignsFedByRules, leadEvent } from '../../services/automations.js';
 import { checkStepAttachments, stepAttachmentsSchema } from '../../services/attachments.js';
-import { CONNECT_NOTE_LIMIT, aiCredentialsPresent, aiNotConfigured, writeMessage } from '../../services/ai-writer.js';
+import { canBeEmailed, inCampaign, joinAt, reopenFinished, schedulePeople, SEND_BY_HAND } from '../../services/campaign-people.js';
+import { sendNow } from '../../services/outreach-worker.js';
+import { CONNECT_NOTE_LIMIT } from '../../lib/linkedin.js';
 
 /**
- * Campaigns: a one-off email (one step) or a sequence of email and LinkedIn steps with waits between
- * them. Contacts are enrolled, and the outreach worker runs each contact's next step when it is due.
+ * Campaigns: a first email (one step) and follow-ups, each with its own text and a wait in days, or sent by hand.
+ * Contacts are enrolled, and the outreach worker runs each contact's next step when it is due. A reply ends it.
+ * (Campaigns made earlier can also have LinkedIn steps.)
  */
 const router = Router();
 
@@ -22,17 +24,17 @@ const stepBody = z
   .object({
     channel: z.nativeEnum(StepChannel).default('EMAIL'),
     linkedinKind: z.nativeEnum(LinkedInKind).nullish(),
-    delayDays: z.coerce.number().int().min(0).max(90).default(0),
+    /** Days after the email before it, or SEND_BY_HAND. */
+    delayDays: z.coerce.number().int().min(SEND_BY_HAND).max(90).default(0),
     subject: optionalText(255),
-    body: z.string().trim().min(1, 'Write the message for every step').max(20000),
-    aiPersonalize: z.boolean().default(false),
+    body: z.string().trim().min(1, 'Write the message of every email').max(20000),
     attachments: stepAttachmentsSchema,
   })
   .superRefine((s, ctx) => {
-    if (s.channel === 'EMAIL' && !s.subject && !s.aiPersonalize) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['subject'], message: 'Email steps need a subject (or turn on AI personalisation)' });
+    if (s.channel === 'EMAIL' && !s.subject) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['subject'], message: 'Every email needs a subject' });
     }
-    if (s.channel === 'LINKEDIN' && s.linkedinKind === 'CONNECT' && !s.aiPersonalize && s.body.length > CONNECT_NOTE_LIMIT) {
+    if (s.channel === 'LINKEDIN' && s.linkedinKind === 'CONNECT' && s.body.length > CONNECT_NOTE_LIMIT) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['body'], message: `LinkedIn connection notes are limited to ${CONNECT_NOTE_LIMIT} characters` });
     }
   });
@@ -40,8 +42,12 @@ const stepBody = z
 const campaignBody = z.object({
   name: z.string().trim().min(1).max(150),
   senderId: optionalId,
-  aiBrief: optionalText(5000),
-  steps: z.array(stepBody).max(10).optional(),
+  steps: z
+    .array(stepBody)
+    .max(10)
+    // The first email goes out with the campaign, never by hand
+    .transform((steps) => steps.map((s, i) => (i === 0 && s.delayDays < 0 ? { ...s, delayDays: 0 } : s)))
+    .optional(),
   sendDays: z.string().regex(/^[1-7](,[1-7]){0,6}$/, 'Pick at least one sending day').optional(),
   sendFrom: z.coerce.number().int().min(0).max(1439).optional(),
   sendTo: z.coerce.number().int().min(1).max(1440).optional(),
@@ -69,8 +75,21 @@ function checkWindow(from?: number, to?: number) {
 const enrollmentQuery = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(25),
-  status: z.nativeEnum(EnrollmentStatus).optional(),
+  /** noreply: still in the follow-ups or had them all. stopped: also unsubscribed and failed. */
+  show: z.enum(['noreply', 'replied', 'stopped']).optional(),
+  /** Only people whose next email is this step. */
+  next: z.coerce.number().int().min(0).optional(),
 });
+
+const SHOW: Record<string, EnrollmentStatus[]> = {
+  noreply: ['ACTIVE', 'COMPLETED'],
+  replied: ['REPLIED'],
+  stopped: ['STOPPED', 'UNSUBSCRIBED', 'FAILED'],
+};
+
+/** How many of the steps somebody already went through: those can't be taken out any more. */
+const stepsReached = async (campaignId: string) =>
+  (await prisma.campaignEnrollment.aggregate({ where: { campaignId }, _max: { stepIndex: true } }))._max.stepIndex ?? 0;
 
 const include = {
   owner: userSummary,
@@ -135,8 +154,12 @@ router.get('/:id', async (req, res) => {
   const { id } = parse(idParam, req.params);
   const q = parse(enrollmentQuery, req.query);
   const campaign = await load(me, id);
-  const where: Prisma.CampaignEnrollmentWhereInput = { campaignId: id, ...(q.status && { status: q.status }) };
-  const [total, enrollments, s] = await Promise.all([
+  const where: Prisma.CampaignEnrollmentWhereInput = {
+    campaignId: id,
+    ...(q.show && { status: { in: SHOW[q.show]! } }),
+    ...(q.next !== undefined && { status: 'ACTIVE', stepIndex: q.next }),
+  };
+  const [total, enrollments, s, reached, next] = await Promise.all([
     prisma.campaignEnrollment.count({ where }),
     prisma.campaignEnrollment.findMany({
       where,
@@ -153,10 +176,15 @@ router.get('/:id', async (req, res) => {
       ...paginate(q.page, q.pageSize),
     }),
     stats([id]),
+    stepsReached(id),
+    prisma.campaignEnrollment.groupBy({ by: ['stepIndex'], where: { campaignId: id, status: 'ACTIVE' }, _count: true }),
   ]);
   res.json({
     ...campaign,
     stats: s.get(id),
+    stepsReached: Math.min(reached, campaign.steps.length),
+    /** Number of people whose next email is step 0, 1, 2... */
+    waitingFor: campaign.steps.map((_, i) => next.find((n) => n.stepIndex === i)?._count ?? 0),
     enrollments: {
       data: enrollments.map(({ emails, lockedUntil: _l, ...e }) => ({ ...e, lastEmail: emails[0] ?? null })),
       meta: pageMeta(q.page, q.pageSize, total),
@@ -193,9 +221,12 @@ router.patch('/:id', async (req, res) => {
   await checkAttachments(me.workspaceId, steps);
   if (body.senderId !== undefined) await checkSender(me, body.senderId);
   else assertMailbox(me, existing.sender);
-  if (steps && existing.status === 'ACTIVE') {
-    throw new AppError(422, 'Pause the campaign before changing its steps', 'CAMPAIGN_RUNNING');
+  if (steps && steps.length < Math.min(await stepsReached(id), existing.steps.length)) {
+    throw new AppError(422, 'An email that was already sent cannot be taken out', 'STEP_SENT');
   }
+  if (steps && existing.status === 'ACTIVE') assertReady({ steps: steps.map((s, position) => ({ ...s, position })) });
+  // A changed wait counts again from the email before it
+  const moved = (steps ?? []).flatMap((s, i) => (existing.steps[i] && existing.steps[i].delayDays !== s.delayDays ? [i] : []));
   await prisma.$transaction(async (tx) => {
     await tx.campaign.update({ where: { id }, data: body });
     if (steps) {
@@ -208,8 +239,17 @@ router.patch('/:id', async (req, res) => {
           position,
         })),
       });
+      if (moved.length) {
+        await tx.campaignEnrollment.updateMany({ where: { campaignId: id, status: 'ACTIVE', stepIndex: { in: moved } }, data: { nextRunAt: null } });
+      }
     }
   });
+  if (steps) {
+    const goingOn = await reopenFinished(id, steps.length);
+    // A finished campaign waits for "Resume" before it emails anyone again
+    if (goingOn && existing.status === 'COMPLETED') await prisma.campaign.update({ where: { id }, data: { status: 'PAUSED' } });
+    await schedulePeople(id);
+  }
   res.json(await load(me, id));
 });
 
@@ -232,6 +272,9 @@ const enrollBody = z.object({
       ownerId: z.string().max(50).optional(),
       companyId: z.string().max(50).optional(),
       linkedinStatus: z.nativeEnum(LinkedInStatus).optional(),
+      source: z.string().max(100).optional(),
+      campaign: z.string().max(50).optional(),
+      emailable: z.boolean().optional(),
     })
     .optional(),
 });
@@ -243,12 +286,12 @@ router.post('/:id/contacts', async (req, res) => {
   const campaign = await load(me, id);
   assertCanEdit(me, campaign.ownerId, 'campaign');
   assertMailbox(me, campaign.sender);
-  if (campaign.status === 'COMPLETED') throw new AppError(422, 'This campaign has finished. Create a new one.', 'CAMPAIGN_DONE');
   const { contactIds, filter } = parse(enrollBody, req.body);
   if (!contactIds?.length && !filter) throw new AppError(422, 'Choose contacts to add', 'VALIDATION_ERROR');
 
   const where: Prisma.ContactWhereInput = {
-    AND: ownRecords(me),
+    AND: [ownRecords(me), ...(filter?.campaign ? [inCampaign(filter.campaign)] : []), ...(filter?.emailable ? [canBeEmailed] : [])],
+    ...(filter?.source && { source: filter.source }),
     ...(contactIds?.length && { id: { in: contactIds } }),
     ...(filter?.lifecycle && { lifecycle: filter.lifecycle }),
     ...(filter?.companyId && { companyId: filter.companyId }),
@@ -264,68 +307,112 @@ router.post('/:id/contacts', async (req, res) => {
       ],
     }),
   };
-  const found = await prisma.contact.findMany({ where, select: { id: true, doNotContact: true }, take: 5000 });
-  // People who said no are never added.
-  const matched = found.filter((c) => !c.doNotContact);
-  const first = campaign.steps[0];
+  const found = await prisma.contact.findMany({ where, select: { id: true, doNotContact: true, email: true, unsubscribedAt: true }, take: 5000 });
+  // People who said no are never added, and nobody gets a campaign's tag without an address to email.
+  const willing = found.filter((c) => !c.doNotContact && !c.unsubscribedAt);
+  const matched = campaign.steps.some((s) => s.channel === 'LINKEDIN') ? willing : willing.filter((c) => c.email);
   const result = await prisma.campaignEnrollment.createMany({
     data: matched.map((c) => ({
       campaignId: id,
       contactId: c.id,
-      nextRunAt: campaign.status === 'ACTIVE' ? firstRunAt(campaign, first?.delayDays ?? 0) : null,
+      nextRunAt: joinAt(campaign),
     })),
     skipDuplicates: true,
   });
+  // More people for a finished campaign: it waits for "Resume" before it emails them
+  if (result.count && campaign.status === 'COMPLETED') await prisma.campaign.update({ where: { id }, data: { status: 'PAUSED' } });
   res.json({
     matched: found.length,
-    doNotContact: found.length - matched.length,
+    doNotContact: found.length - willing.length,
+    noEmail: willing.length - matched.length,
     added: result.count,
     alreadyIn: matched.length - result.count,
     notYours: contactIds?.length && !filter ? new Set(contactIds).size - found.length : 0,
   });
 });
 
-router.patch('/:id/enrollments/:enrollmentId', async (req, res) => {
-  const me = currentUser(req);
-  const { id, enrollmentId } = parse(z.object({ id: z.string().max(50), enrollmentId: z.string().max(50) }), req.params);
-  const campaign = await load(me, id);
-  assertCanEdit(me, campaign.ownerId, 'campaign');
-  const { status } = parse(z.object({ status: z.enum(['ACTIVE', 'REPLIED', 'STOPPED']) }), req.body);
-  if (status === 'ACTIVE') assertMailbox(me, campaign.sender);
-  const enrollment = await prisma.campaignEnrollment.findFirst({ where: { id: enrollmentId, campaignId: id } });
-  if (!enrollment) throw notFound('Contact in this campaign');
-  const done = enrollment.stepIndex >= campaign.steps.length;
-  const updated = await prisma.campaignEnrollment.update({
-    where: { id: enrollmentId },
-    data:
-      status === 'ACTIVE'
-        ? { status: done ? 'COMPLETED' : 'ACTIVE', nextRunAt: done ? null : new Date(), lastError: null, lockedUntil: null }
-        : { status, nextRunAt: null },
-  });
-  if (status === 'REPLIED') {
-    await prisma.activity.create({
-      data: {
-        workspaceId: me.workspaceId,
-        authorId: me.id,
-        type: 'EMAIL',
-        subject: `Replied to campaign "${campaign.name}"`.slice(0, 200),
-        contactId: enrollment.contactId,
-        completedAt: new Date(),
-      },
-    });
-    void leadEvent('REPLIED', me.workspaceId, enrollment.contactId);
-  }
-  res.json(updated);
+const peopleBody = z.object({
+  action: z.enum(['replied', 'stop', 'resume', 'remove']),
+  ids: z.array(z.string().max(50)).min(1).max(1000),
 });
 
-router.delete('/:id/enrollments/:enrollmentId', async (req, res) => {
+/** Mark people in a campaign as replied, stop them, let them go on, or take them out. */
+router.post('/:id/people', async (req, res) => {
   const me = currentUser(req);
-  const { id, enrollmentId } = parse(z.object({ id: z.string().max(50), enrollmentId: z.string().max(50) }), req.params);
+  const { id } = parse(idParam, req.params);
   const campaign = await load(me, id);
   assertCanEdit(me, campaign.ownerId, 'campaign');
-  await prisma.campaignEnrollment.deleteMany({ where: { id: enrollmentId, campaignId: id } });
-  res.status(204).end();
+  const { action, ids } = parse(peopleBody, req.body);
+  const where = { campaignId: id, id: { in: ids } };
+  let changed = 0;
+  switch (action) {
+    case 'replied': {
+      const people = await prisma.campaignEnrollment.findMany({ where: { ...where, status: { not: 'REPLIED' } }, select: { id: true, contactId: true } });
+      const r = await prisma.campaignEnrollment.updateMany({ where: { id: { in: people.map((p) => p.id) } }, data: { status: 'REPLIED', nextRunAt: null } });
+      changed = r.count;
+      await prisma.activity.createMany({
+        data: people.map((p) => ({
+          workspaceId: me.workspaceId,
+          authorId: me.id,
+          type: 'EMAIL' as const,
+          subject: `Replied to campaign "${campaign.name}"`.slice(0, 200),
+          contactId: p.contactId,
+          completedAt: new Date(),
+        })),
+      });
+      if (people.length) void leadEvent('REPLIED', me.workspaceId, people.map((p) => p.contactId));
+      break;
+    }
+    case 'stop':
+      changed = (await prisma.campaignEnrollment.updateMany({ where: { ...where, status: 'ACTIVE' }, data: { status: 'STOPPED', nextRunAt: null } })).count;
+      break;
+    case 'resume': {
+      assertMailbox(me, campaign.sender);
+      const back = { ...where, status: { in: ['REPLIED', 'STOPPED', 'FAILED'] as EnrollmentStatus[] } };
+      const done = await prisma.campaignEnrollment.updateMany({
+        where: { ...back, stepIndex: { gte: campaign.steps.length } },
+        data: { status: 'COMPLETED', nextRunAt: null, lastError: null, lockedUntil: null },
+      });
+      const going = await prisma.campaignEnrollment.updateMany({ where: back, data: { status: 'ACTIVE', nextRunAt: null, lastError: null, lockedUntil: null } });
+      changed = done.count + going.count;
+      if (going.count && campaign.status === 'COMPLETED') await prisma.campaign.update({ where: { id }, data: { status: 'PAUSED' } });
+      await schedulePeople(id);
+      break;
+    }
+    case 'remove':
+      changed = (await prisma.campaignEnrollment.deleteMany({ where })).count;
+      break;
+  }
+  res.json({ changed });
 });
+
+/** Send the next email to the chosen people now. Each comes with the step shown on screen, so nobody gets two. */
+router.post('/:id/send', async (req, res) => {
+  const me = currentUser(req);
+  const { id } = parse(idParam, req.params);
+  const campaign = await load(me, id);
+  assertCanEdit(me, campaign.ownerId, 'campaign');
+  assertMailbox(me, campaign.sender);
+  const { people } = parse(
+    z.object({ people: z.array(z.object({ id: z.string().max(50), stepIndex: z.coerce.number().int().min(0) })).min(1).max(500) }),
+    req.body,
+  );
+  if (campaign.status !== 'ACTIVE') {
+    throw new AppError(422, campaign.status === 'DRAFT' ? 'Start the campaign first' : 'Resume the campaign first', 'CAMPAIGN_NOT_RUNNING');
+  }
+  if (!campaign.sender?.active) throw new AppError(422, 'The mailbox of this campaign is turned off or missing', 'VALIDATION_ERROR');
+  res.json({ sending: await sendNow(id, people) });
+});
+
+/** Every email has a subject and nothing left to fill in. */
+function assertReady(campaign: { steps: { channel: StepChannel; subject?: string | null; body: string; position: number }[] }) {
+  const nameOf = (i: number) => (i === 0 ? 'The first email' : `Follow-up ${i}`);
+  for (const s of campaign.steps) {
+    if (s.channel === 'EMAIL' && !s.subject?.trim()) throw new AppError(422, `${nameOf(s.position)} has no subject`, 'VALIDATION_ERROR');
+    const left = PLACEHOLDER.exec(s.subject ?? '') ?? PLACEHOLDER.exec(s.body);
+    if (left) throw new AppError(422, `${nameOf(s.position)} still has ${left[0]} to fill in`, 'VALIDATION_ERROR');
+  }
+}
 
 router.post('/:id/start', async (req, res) => {
   const me = currentUser(req);
@@ -334,34 +421,18 @@ router.post('/:id/start', async (req, res) => {
   assertCanEdit(me, campaign.ownerId, 'campaign');
   assertMailbox(me, campaign.sender);
   if (campaign.status === 'COMPLETED') throw new AppError(422, 'This campaign has finished', 'CAMPAIGN_DONE');
-  if (!campaign.steps.length) throw new AppError(422, 'Add at least one step', 'VALIDATION_ERROR');
+  if (!campaign.steps.length) throw new AppError(422, 'Write the first email', 'VALIDATION_ERROR');
   if (campaign.steps.some((s) => s.channel === 'EMAIL')) {
-    if (!campaign.sender) throw new AppError(422, 'Choose a sending account for the email steps', 'VALIDATION_ERROR');
-    if (!campaign.sender.active) throw new AppError(422, 'The sending account is turned off', 'VALIDATION_ERROR');
+    if (!campaign.sender) throw new AppError(422, 'Choose the mailbox to send from', 'VALIDATION_ERROR');
+    if (!campaign.sender.active) throw new AppError(422, 'The mailbox is turned off', 'VALIDATION_ERROR');
   }
-  if (campaign.steps.some((s) => s.aiPersonalize) && !aiCredentialsPresent()) throw aiNotConfigured();
-  const unfilled = campaign.steps.find((s) => PLACEHOLDER.test(s.body) || PLACEHOLDER.test(s.subject ?? ''));
-  if (unfilled) {
-    const what = (PLACEHOLDER.exec(unfilled.body) ?? PLACEHOLDER.exec(unfilled.subject ?? ''))![0];
-    throw new AppError(422, `Step ${unfilled.position + 1} still has ${what} to fill in`, 'VALIDATION_ERROR');
-  }
+  assertReady(campaign);
   const count = await prisma.campaignEnrollment.count({ where: { campaignId: id } });
   // A campaign that an automation adds people to can start empty and wait for them.
-  if (!count && !(await campaignsFedByRules(me.workspaceId)).has(id)) throw new AppError(422, 'Add contacts before starting', 'VALIDATION_ERROR');
+  if (!count && !(await campaignsFedByRules(me.workspaceId)).has(id)) throw new AppError(422, 'Add people before starting', 'VALIDATION_ERROR');
 
-  const first = campaign.steps[0]!;
-  await prisma.$transaction([
-    // Contacts that haven't started yet run their first step after its wait; paused ones carry on now.
-    prisma.campaignEnrollment.updateMany({
-      where: { campaignId: id, status: 'ACTIVE', stepIndex: 0, nextRunAt: null },
-      data: { nextRunAt: firstRunAt(campaign, first.delayDays) },
-    }),
-    prisma.campaignEnrollment.updateMany({
-      where: { campaignId: id, status: 'ACTIVE', nextRunAt: null },
-      data: { nextRunAt: new Date() },
-    }),
-    prisma.campaign.update({ where: { id }, data: { status: 'ACTIVE', startedAt: campaign.startedAt ?? new Date() } }),
-  ]);
+  await prisma.campaign.update({ where: { id }, data: { status: 'ACTIVE', startedAt: campaign.startedAt ?? new Date() } });
+  await schedulePeople(id);
   res.json(await load(me, id));
 });
 
@@ -373,36 +444,6 @@ router.post('/:id/pause', async (req, res) => {
   if (campaign.status !== 'ACTIVE') throw new AppError(422, 'The campaign is not running', 'VALIDATION_ERROR');
   await prisma.campaign.update({ where: { id }, data: { status: 'PAUSED' } });
   res.json(await load(me, id));
-});
-
-/** What a step will look like for one contact (with AI when the step uses it). */
-router.post('/:id/preview', async (req, res) => {
-  const me = currentUser(req);
-  const { id } = parse(idParam, req.params);
-  const body = parse(
-    z.object({ contactId: z.string().max(50), stepIndex: z.coerce.number().int().min(0), step: stepBody.optional() }),
-    req.body,
-  );
-  const campaign = await load(me, id);
-  const step = body.step ?? campaign.steps[body.stepIndex];
-  if (!step) throw notFound('Step');
-  const contact = await prisma.contact.findFirst({ where: { id: body.contactId, ...ownRecords(me) }, include: { company: true } });
-  if (!contact) throw notFound('Contact');
-  const senderName = campaign.sender?.fromName ?? campaign.owner?.name ?? me.name;
-  const merged = { subject: mergeFields(step.subject ?? '', contact, senderName), body: mergeFields(step.body, contact, senderName) };
-  if (!step.aiPersonalize) return void res.json({ ...merged, ai: false });
-  if (!aiCredentialsPresent()) throw aiNotConfigured();
-  const written = await writeMessage({
-    workspaceId: me.workspaceId,
-    contactId: contact.id,
-    channel: step.channel,
-    linkedinKind: step.linkedinKind,
-    baseSubject: merged.subject || null,
-    baseText: merged.body,
-    brief: campaign.aiBrief,
-    senderName,
-  });
-  res.json({ subject: written.subject || merged.subject, body: written.body, ai: true });
 });
 
 export default router;

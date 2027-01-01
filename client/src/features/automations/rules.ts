@@ -31,7 +31,7 @@ export const newAction = (type: AutomationAction['type']): AutomationAction => {
     case 'ADD_TO_CAMPAIGN':
       return { type, campaignId: '' };
     case 'QUEUE_LINKEDIN':
-      return { type, kind: 'MESSAGE', useAi: false, text: '' };
+      return { type, kind: 'MESSAGE', text: '' };
     case 'ASSIGN_OWNER':
       return { type, ownerId: '' };
     case 'STOP_OUTREACH':
@@ -50,7 +50,7 @@ export function describeAction(a: AutomationAction, names: { campaign: (id: stri
     case 'ADD_TO_CAMPAIGN':
       return `Add to campaign "${names.campaign(a.campaignId)}"`;
     case 'QUEUE_LINKEDIN':
-      return `Prepare a LinkedIn ${a.kind === 'CONNECT' ? 'connection note' : 'message'}${a.useAi ? ' with AI' : ''}`;
+      return `Prepare a LinkedIn ${a.kind === 'CONNECT' ? 'connection note' : 'message'}`;
     case 'ASSIGN_OWNER':
       return `Assign to ${names.user(a.ownerId)}`;
     case 'STOP_OUTREACH':

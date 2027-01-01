@@ -43,6 +43,10 @@ export interface ContactQuery extends PageParams {
   source?: string;
   country?: string;
   linkedin?: LinkedInStatus | 'nolink' | '';
+  /** none, noreply, replied or a campaign's id */
+  campaign?: string;
+  /** Only people a campaign can email. */
+  emailable?: 'true';
   sort?: ContactSort;
   dir?: SortDir;
 }
@@ -105,6 +109,7 @@ export const contactsApi = api.injectEndpoints({
 
 export const {
   useGetContactsQuery,
+  useLazyGetContactsQuery,
   useGetContactOptionsQuery,
   useGetContactSourcesQuery,
   useGetContactCountriesQuery,

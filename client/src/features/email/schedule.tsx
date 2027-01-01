@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { Clock } from 'lucide-react';
 import { Field } from '@/components/ui';
 import { cn } from '@/lib/utils';
 
@@ -59,7 +61,7 @@ export function ScheduleFields({ value, onChange, disabled }: { value: ScheduleV
   return (
     <div className="space-y-4 rounded-lg p-4 ring-1 ring-slate-200">
       <div className="grid gap-4 md:grid-cols-2">
-        <Field label="Start" htmlFor="sc-start" hint="Nobody gets the first step before this. Leave empty to start when you press Start.">
+        <Field label="Start" htmlFor="sc-start" hint="Nobody gets the first email before this. Leave empty to start when you press Start.">
           <div className="flex gap-2">
             <input
               id="sc-start"
@@ -132,8 +134,33 @@ export function ScheduleFields({ value, onChange, disabled }: { value: ScheduleV
         </div>
       </div>
       <p className="text-xs text-slate-500">
-        Emails go out {scheduleSummary(value)}. An email that falls due outside these hours waits for the next allowed time.
+        An email that falls due outside these hours waits for the next allowed time.
       </p>
     </div>
+  );
+}
+
+/** Sending hours as one line, with the fields behind "Change". */
+export function ScheduleSection(props: { value: ScheduleValue; onChange: (v: ScheduleValue) => void; disabled?: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <section className="card p-5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+        <Clock className="h-4 w-4 text-slate-500" />
+        <span className="text-slate-700">
+          Emails go out {scheduleSummary(props.value)}.
+        </span>
+        {!props.disabled && (
+          <button type="button" className="btn-ghost btn-sm" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+            {open ? 'Close' : 'Change'}
+          </button>
+        )}
+      </div>
+      {open && (
+        <div className="mt-4">
+          <ScheduleFields {...props} />
+        </div>
+      )}
+    </section>
   );
 }

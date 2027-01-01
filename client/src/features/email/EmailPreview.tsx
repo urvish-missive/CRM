@@ -1,11 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { FileText, Linkedin, Sparkles } from 'lucide-react';
-import { Avatar, Modal } from '@/components/ui';
+import { FileText, Linkedin } from 'lucide-react';
+import { Avatar } from '@/components/ui';
 import { useAppSelector } from '@/app/hooks';
 import { cn } from '@/lib/utils';
-import type { MessageTemplate, StepAttachment, StepChannel } from '@/types';
+import type { StepAttachment, StepChannel } from '@/types';
 import { useGetAttachmentsQuery } from './emailApi';
-import { templateLibrary } from './templateLibrary';
 
 export interface PreviewPerson {
   firstName: string;
@@ -92,7 +91,6 @@ export function EmailPreview({
   person = SAMPLE_PERSON,
   sender,
   attachments,
-  ai,
 }: {
   channel: StepChannel;
   subject?: string | null;
@@ -100,8 +98,6 @@ export function EmailPreview({
   person?: PreviewPerson;
   sender: { name: string; email?: string | null };
   attachments?: StepAttachment[] | null;
-  /** The AI rewrites this text for each contact, so the preview is only the starting point. */
-  ai?: boolean;
 }) {
   const files = attachments ?? [];
   const { data: metas = [] } = useGetAttachmentsQuery(
@@ -114,16 +110,9 @@ export function EmailPreview({
   const to = [person.firstName, person.lastName].filter(Boolean).join(' ');
   const attached = files.filter((a) => !a.inline);
 
-  const note = ai && (
-    <p className="flex items-center gap-1.5 border-b border-slate-100 bg-slate-50 px-4 py-2 text-xs text-slate-600">
-      <Sparkles className="h-3.5 w-3.5 shrink-0" /> The AI rewrites this for each contact. This is the text it starts from.
-    </p>
-  );
-
   if (channel === 'LINKEDIN')
     return (
       <div className="overflow-hidden rounded-lg border border-slate-200 bg-white" data-testid="message-preview">
-        {note}
         <div className="flex gap-3 p-4 text-sm">
           <Avatar name={sender.name} className="h-8 w-8 text-xs" />
           <div className="min-w-0">
@@ -138,10 +127,9 @@ export function EmailPreview({
 
   return (
     <div className="overflow-hidden rounded-lg border border-slate-200 bg-white" data-testid="message-preview">
-      {note}
       <div className="border-b border-slate-100 px-4 py-3">
         <p className={cn('break-words text-base font-semibold', title ? 'text-slate-900' : 'text-slate-400')}>
-          {title ? rich(title) : ai ? '(the AI writes the subject)' : '(no subject)'}
+          {title ? rich(title) : '(no subject)'}
         </p>
         <div className="mt-2 flex items-center gap-2.5">
           <Avatar name={sender.name} className="h-8 w-8 text-xs" />
@@ -190,91 +178,3 @@ export function EmailPreview({
 }
 
 const Empty = () => <span className="text-slate-400">Nothing written yet.</span>;
-
-interface Choice {
-  id: string;
-  name: string;
-  group: string;
-  subject: string | null;
-  body: string;
-}
-
-/** Pick a template with its preview beside the list. Nothing changes until "Use this template". */
-export function TemplatePicker({
-  channel,
-  templates,
-  person,
-  sender,
-  onPick,
-  onClose,
-}: {
-  channel: StepChannel;
-  templates: MessageTemplate[];
-  person?: PreviewPerson;
-  sender: { name: string; email?: string | null };
-  onPick: (t: { subject: string | null; body: string }) => void;
-  onClose: () => void;
-}) {
-  const choices: Choice[] = [
-    ...templates.filter((t) => t.channel === channel).map((t) => ({ ...t, group: 'Your templates' })),
-    ...templateLibrary.filter((t) => t.channel === channel).map((t) => ({ ...t, id: `lib:${t.key}`, group: t.category as string })),
-  ];
-  const [id, setId] = useState(choices[0]?.id);
-  const chosen = choices.find((c) => c.id === id);
-  const groups = [...new Set(choices.map((c) => c.group))];
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      size="xl"
-      title="Choose a template"
-      description="Using a template replaces the text in this step. You can edit it afterwards."
-      footer={
-        <>
-          <button className="btn-secondary" onClick={onClose}>
-            Cancel
-          </button>
-          <button
-            className="btn-primary"
-            disabled={!chosen}
-            onClick={() => {
-              if (chosen) onPick(chosen);
-              onClose();
-            }}
-          >
-            Use this template
-          </button>
-        </>
-      }
-    >
-      <div className="grid gap-5 md:grid-cols-[16rem_minmax(0,1fr)]">
-        <div className="max-h-48 space-y-4 overflow-y-auto md:max-h-[60vh]">
-          {groups.map((g) => (
-            <div key={g}>
-              <p className="mb-1 px-2 text-xs font-medium text-slate-500">{g}</p>
-              {choices
-                .filter((c) => c.group === g)
-                .map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    aria-pressed={c.id === id}
-                    onClick={() => setId(c.id)}
-                    className={cn(
-                      'block w-full rounded-md px-2 py-1.5 text-left text-sm',
-                      c.id === id ? 'bg-brand-50 font-medium text-brand-700' : 'text-slate-700 hover:bg-slate-50',
-                    )}
-                  >
-                    {c.name}
-                  </button>
-                ))}
-            </div>
-          ))}
-        </div>
-        <div className="md:max-h-[60vh] md:overflow-y-auto">
-          {chosen && <EmailPreview channel={channel} subject={chosen.subject} body={chosen.body} person={person} sender={sender} />}
-        </div>
-      </div>
-    </Modal>
-  );
-}

@@ -5,7 +5,6 @@ import { Field, Modal, Spinner } from '@/components/ui';
 import { useGetTeamQuery } from '@/features/team/teamApi';
 import { useGetCampaignsQuery } from '@/features/email/emailApi';
 import { CONNECT_NOTE_LIMIT, MessageEditor } from '@/features/email/outreach';
-import { useGetAiStatusQuery } from '@/features/ai/aiApi';
 import { cn, getErrorMessage, lifecycleHelp, lifecycleLabels } from '@/lib/utils';
 import type { AutomationAction, AutomationInput, AutomationTrigger, LifecycleStage, LinkedInKind } from '@/types';
 import { useCreateAutomationMutation, useUpdateAutomationMutation } from './automationsApi';
@@ -149,15 +148,14 @@ function actionProblem(a: AutomationAction) {
   if (a.type === 'FOLLOW_UP' && !a.subject.trim()) return 'Write what the follow-up is';
   if (a.type === 'ADD_TO_CAMPAIGN' && !a.campaignId) return 'Choose a campaign';
   if (a.type === 'ASSIGN_OWNER' && !a.ownerId) return 'Choose a teammate';
-  if (a.type === 'QUEUE_LINKEDIN' && !a.text.trim()) return 'Write the LinkedIn message';
-  if (a.type === 'QUEUE_LINKEDIN' && !a.useAi && a.kind === 'CONNECT' && a.text.length > CONNECT_NOTE_LIMIT) return `Connection notes can be at most ${CONNECT_NOTE_LIMIT} characters`;
+  if (a.type === 'QUEUE_LINKEDIN' && (a.useAi || !a.text.trim())) return 'Write the LinkedIn message';
+  if (a.type === 'QUEUE_LINKEDIN' && a.kind === 'CONNECT' && a.text.length > CONNECT_NOTE_LIMIT) return `Connection notes can be at most ${CONNECT_NOTE_LIMIT} characters`;
   return null;
 }
 
 function ActionFields({ action: a, onChange, index }: { action: AutomationAction; onChange: (a: AutomationAction) => void; index: number }) {
   const { data: campaigns = [] } = useGetCampaignsQuery();
   const { data: team = [] } = useGetTeamQuery();
-  const { data: ai } = useGetAiStatusQuery();
   const id = `au-${index}`;
   switch (a.type) {
     case 'SET_STAGE':
@@ -210,17 +208,8 @@ function ActionFields({ action: a, onChange, index }: { action: AutomationAction
             <option value="MESSAGE">Message (to people you're connected with)</option>
             <option value="CONNECT">Connection request note (max {CONNECT_NOTE_LIMIT} characters)</option>
           </select>
-          <label className="flex items-center gap-2 text-sm text-slate-700">
-            <input type="checkbox" checked={a.useAi} disabled={!a.useAi && ai?.keyConfigured === false} onChange={(e) => onChange({ ...a, useAi: e.target.checked })} />
-            Write it with AI for each person{ai?.keyConfigured === false && ' (AI is not set up yet)'}
-          </label>
-          {a.useAi ? (
-            <Field label="Tell the AI what the message is for" htmlFor={id}>
-              <textarea id={id} className="input" rows={3} maxLength={3000} value={a.text} onChange={(e) => onChange({ ...a, text: e.target.value })} />
-            </Field>
-          ) : (
-            <MessageEditor id={id} value={a.text} onChange={(text) => onChange({ ...a, text })} rows={4} limit={a.kind === 'CONNECT' ? CONNECT_NOTE_LIMIT : undefined} placeholder="Hi {{firstName|there}}, …" />
-          )}
+          {a.useAi && <p className="rounded-md bg-amber-50 p-2 text-xs text-amber-800">This was a note for the AI, which was removed. Write the message itself.</p>}
+          <MessageEditor id={id} value={a.text} onChange={(text) => onChange({ ...a, text, useAi: false })} rows={4} limit={a.kind === 'CONNECT' ? CONNECT_NOTE_LIMIT : undefined} placeholder="Hi {{firstName|there}}, …" />
           <p className="text-xs text-slate-500">It waits on the LinkedIn page for the lead's owner to send.</p>
         </div>
       );

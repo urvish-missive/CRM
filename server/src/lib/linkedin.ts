@@ -33,3 +33,6 @@ export function normalizeLinkedInUrl(raw: string | null | undefined): string | n
   }
   return `https://www.linkedin.com${path.toLowerCase()}`.slice(0, 500);
 }
+
+/** LinkedIn's limit for the note on a connection request. */
+export const CONNECT_NOTE_LIMIT = 300;

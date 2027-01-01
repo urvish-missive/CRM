@@ -10,6 +10,7 @@ import { lookupLinkedIn } from '../../services/linkedin-lookup.js';
 import { badRequest, notFound } from '../../lib/errors.js';
 import { assertCanEdit, assertLinks, canEditOwned, moveFollowUps, ownRecords, resolveOwner, userSummary, visibleCompanies } from '../../lib/access.js';
 import { leadEvent } from '../../services/automations.js';
+import { canBeEmailed, inCampaign } from '../../services/campaign-people.js';
 import { scoreLeads } from '../../services/lead-score.js';
 import { currentUser, type AuthUser } from '../../middleware/auth.js';
 
@@ -65,6 +66,10 @@ const listQuery = paginationQuery.extend({
   /** NONE / REQUESTED / CONNECTED, or "nolink" for contacts without a LinkedIn profile. */
   linkedin: z.enum(['NONE', 'REQUESTED', 'CONNECTED', 'nolink']).optional(),
   doNotContact: z.enum(['true', 'false']).optional(),
+  /** none, noreply, replied or a campaign's id. */
+  campaign: z.string().max(50).optional(),
+  /** Only people a campaign can email. */
+  emailable: z.literal('true').optional(),
   sort: z.enum(['name', 'company', 'stage', 'phone', 'country', 'added']).default('added'),
   /** Left out: newest first for Added, A to Z for the rest. */
   dir: z.enum(['asc', 'desc']).optional(),
@@ -102,16 +107,25 @@ const contactInclude = {
   owner: userSummary,
   company: { select: { id: true, name: true, country: true } },
   _count: { select: { deals: true } },
+  // The campaign tags
+  enrollments: {
+    select: { status: true, stepIndex: true, campaign: { select: { id: true, name: true, status: true, ownerId: true } } },
+    orderBy: { createdAt: 'desc' },
+  },
 } satisfies Prisma.ContactInclude;
 
 type ContactRow = Prisma.ContactGetPayload<{ include: typeof contactInclude }>;
-const serialize = ({ _count, ...c }: ContactRow) => ({ ...c, dealCount: _count.deals });
+const serialize = ({ _count, enrollments, ...c }: ContactRow) => ({
+  ...c,
+  dealCount: _count.deals,
+  campaigns: enrollments.map((e) => ({ ...e.campaign, campaignStatus: e.campaign.status, status: e.status, emailed: e.stepIndex > 0 })),
+});
 
 router.get('/', async (req, res) => {
   const me = currentUser(req);
   const q = parse(listQuery, req.query);
   const where: Prisma.ContactWhereInput = {
-    AND: ownRecords(me),
+    AND: [ownRecords(me), ...(q.campaign ? [inCampaign(q.campaign)] : []), ...(q.emailable ? [canBeEmailed] : [])],
     ...(q.lifecycle && { lifecycle: q.lifecycle }),
     ...(q.ownerId && { ownerId: q.ownerId === 'none' ? null : q.ownerId }),
     ...(q.companyId && { companyId: q.companyId }),

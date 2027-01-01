@@ -1,12 +1,10 @@
-import { api } from '@/app/api';
+import { api, cleanParams } from '@/app/api';
 import type {
   AttachmentMeta,
   Campaign,
   CampaignDetail,
   CampaignInput,
-  CampaignStep,
   ContactSelection,
-  EnrollmentStatus,
   MessageTemplate,
   RepliesStatus,
   SenderAccount,
@@ -19,7 +17,18 @@ export interface CampaignQuery {
   id: string;
   page?: number;
   pageSize?: number;
-  status?: EnrollmentStatus | '';
+  show?: 'noreply' | 'replied' | 'stopped' | '';
+  /** Only people whose next email is this one (0 = the first). */
+  next?: number;
+}
+
+export interface AddResult {
+  matched: number;
+  doNotContact: number;
+  noEmail: number;
+  added: number;
+  alreadyIn: number;
+  notYours: number;
 }
 
 export const emailApi = api.injectEndpoints({
@@ -85,7 +94,7 @@ export const emailApi = api.injectEndpoints({
       providesTags: ['Campaign'],
     }),
     getCampaign: build.query<CampaignDetail, CampaignQuery>({
-      query: ({ id, ...params }) => ({ url: `/email/campaigns/${id}`, params: { pageSize: 25, ...params, status: params.status || undefined } }),
+      query: ({ id, ...params }) => ({ url: `/email/campaigns/${id}`, params: cleanParams(params) }),
       providesTags: ['Campaign'],
     }),
     createCampaign: build.mutation<Campaign, CampaignInput>({
@@ -98,21 +107,18 @@ export const emailApi = api.injectEndpoints({
     }),
     deleteCampaign: build.mutation<void, string>({
       query: (id) => ({ url: `/email/campaigns/${id}`, method: 'DELETE' }),
-      invalidatesTags: ['Campaign'],
+      invalidatesTags: ['Campaign', 'Contact'],
     }),
-    addCampaignContacts: build.mutation<
-      { matched: number; doNotContact: number; added: number; alreadyIn: number; notYours: number },
-      ContactSelection & { id: string }
-    >({
+    addCampaignContacts: build.mutation<AddResult, ContactSelection & { id: string }>({
       query: ({ id, ...body }) => ({ url: `/email/campaigns/${id}/contacts`, method: 'POST', body }),
-      invalidatesTags: ['Campaign'],
+      invalidatesTags: ['Campaign', 'Contact'],
     }),
-    setEnrollmentStatus: build.mutation<void, { id: string; enrollmentId: string; status: 'ACTIVE' | 'REPLIED' | 'STOPPED' }>({
-      query: ({ id, enrollmentId, status }) => ({ url: `/email/campaigns/${id}/enrollments/${enrollmentId}`, method: 'PATCH', body: { status } }),
-      invalidatesTags: ['Campaign', 'Activity'],
+    campaignPeople: build.mutation<{ changed: number }, { id: string; action: 'replied' | 'stop' | 'resume' | 'remove'; ids: string[] }>({
+      query: ({ id, ...body }) => ({ url: `/email/campaigns/${id}/people`, method: 'POST', body }),
+      invalidatesTags: ['Campaign', 'Contact', 'Activity'],
     }),
-    removeEnrollment: build.mutation<void, { id: string; enrollmentId: string }>({
-      query: ({ id, enrollmentId }) => ({ url: `/email/campaigns/${id}/enrollments/${enrollmentId}`, method: 'DELETE' }),
+    sendNextNow: build.mutation<{ sending: number }, { id: string; people: { id: string; stepIndex: number }[] }>({
+      query: ({ id, people }) => ({ url: `/email/campaigns/${id}/send`, method: 'POST', body: { people } }),
       invalidatesTags: ['Campaign'],
     }),
     startCampaign: build.mutation<Campaign, string>({
@@ -122,12 +128,6 @@ export const emailApi = api.injectEndpoints({
     pauseCampaign: build.mutation<Campaign, string>({
       query: (id) => ({ url: `/email/campaigns/${id}/pause`, method: 'POST' }),
       invalidatesTags: ['Campaign'],
-    }),
-    previewStep: build.mutation<
-      { subject: string; body: string; ai: boolean },
-      { id: string; contactId: string; stepIndex: number; step?: Omit<CampaignStep, 'id'> }
-    >({
-      query: ({ id, ...body }) => ({ url: `/email/campaigns/${id}/preview`, method: 'POST', body }),
     }),
     uploadAttachment: build.mutation<AttachmentMeta, File>({
       query: (file) => {
@@ -163,9 +163,8 @@ export const {
   useUpdateCampaignMutation,
   useDeleteCampaignMutation,
   useAddCampaignContactsMutation,
-  useSetEnrollmentStatusMutation,
-  useRemoveEnrollmentMutation,
+  useCampaignPeopleMutation,
+  useSendNextNowMutation,
   useStartCampaignMutation,
   usePauseCampaignMutation,
-  usePreviewStepMutation,
 } = emailApi;
