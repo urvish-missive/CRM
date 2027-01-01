@@ -80,7 +80,7 @@ const schema = z.object({
   /** Apollo.io API key: fills in a contact from a LinkedIn link. Optional: without it only the name is filled. */
   APOLLO_API_KEY: z.string().optional(),
 
-  /** The background sender (campaign emails, automations). Turn off to run the API without sending anything. */
+  /** The background sender (campaign emails). Turn off to run the API without sending anything. */
   WORKER_ENABLED: z
     .enum(['true', 'false'])
     .default('true')

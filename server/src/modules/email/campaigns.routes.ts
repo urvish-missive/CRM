@@ -7,7 +7,6 @@ import { AppError, notFound } from '../../lib/errors.js';
 import { assertCanEdit, canUseMailbox, forbidden, ownRecords, userSummary } from '../../lib/access.js';
 import { currentUser, type AuthUser } from '../../middleware/auth.js';
 import { isValidTimeZone } from '../../services/schedule.js';
-import { campaignsFedByRules, leadEvent } from '../../services/automations.js';
 import { checkStepAttachments, stepAttachmentsSchema } from '../../services/attachments.js';
 import { canBeEmailed, inCampaign, joinAt, reopenFinished, schedulePeople, SEND_BY_HAND } from '../../services/campaign-people.js';
 import { sendNow } from '../../services/outreach-worker.js';
@@ -364,7 +363,6 @@ router.post('/:id/people', async (req, res) => {
           completedAt: new Date(),
         })),
       });
-      if (people.length) void leadEvent('REPLIED', me.workspaceId, people.map((p) => p.contactId));
       break;
     }
     case 'stop':
@@ -432,8 +430,7 @@ router.post('/:id/start', async (req, res) => {
   }
   assertReady(campaign);
   const count = await prisma.campaignEnrollment.count({ where: { campaignId: id } });
-  // A campaign that an automation adds people to can start empty and wait for them.
-  if (!count && !(await campaignsFedByRules(me.workspaceId)).has(id)) throw new AppError(422, 'Add people before starting', 'VALIDATION_ERROR');
+  if (!count) throw new AppError(422, 'Add people before starting', 'VALIDATION_ERROR');
 
   await prisma.campaign.update({ where: { id }, data: { status: 'ACTIVE', startedAt: campaign.startedAt ?? new Date() } });
   await schedulePeople(id);

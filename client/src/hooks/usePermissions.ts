@@ -12,7 +12,7 @@ export function usePermissions() {
     role,
     currency: workspace?.currency ?? 'USD',
     isAdmin: role === 'ADMIN',
-    /** Managers and admins: hand records to a teammate, make automation rules. */
+    /** Managers and admins: hand records to a teammate. */
     editAll,
     /** Admins see and edit every record, everyone else only their own. */
     canEdit: (ownerId: string | null | undefined) => role === 'ADMIN' || (Boolean(ownerId) && ownerId === user?.id),

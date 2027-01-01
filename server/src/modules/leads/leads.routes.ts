@@ -6,7 +6,6 @@ import { notFound } from '../../lib/errors.js';
 import { ownRecords, visibleActivities } from '../../lib/access.js';
 import { idParam, parse } from '../../lib/validate.js';
 import { currentUser } from '../../middleware/auth.js';
-import { leadEvent } from '../../services/automations.js';
 import { CLOSED_STAGES, scoreLeads } from '../../services/lead-score.js';
 
 /** Views of contacts as leads: who needs attention now, and marking replies. */
@@ -89,7 +88,6 @@ router.post('/:id/replied', async (req, res) => {
       },
     }),
   ]);
-  void leadEvent('REPLIED', me.workspaceId, id);
   res.json({ campaignsStopped: stopped.count });
 });
 

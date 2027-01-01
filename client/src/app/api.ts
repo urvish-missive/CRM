@@ -42,7 +42,7 @@ const baseQueryWithAuth: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQuery
 export const api = createApi({
   reducerPath: 'api',
   baseQuery: baseQueryWithAuth,
-  tagTypes: ['Session', 'Team', 'Invite', 'Stage', 'Company', 'Contact', 'Deal', 'Activity', 'Dashboard', 'Sender', 'Template', 'Campaign', 'LinkedIn', 'Workspace', 'Automation', 'Notification'],
+  tagTypes: ['Session', 'Team', 'Invite', 'Stage', 'Company', 'Contact', 'Deal', 'Activity', 'Dashboard', 'Sender', 'Template', 'Campaign', 'LinkedIn', 'Workspace', 'Notification'],
   refetchOnReconnect: true,
   endpoints: () => ({}),
 });

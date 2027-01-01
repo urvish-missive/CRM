@@ -6,7 +6,6 @@ import { env } from '../config/env.js';
 import { decrypt } from '../lib/crypto.js';
 import { logger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
-import { leadEvent } from './automations.js';
 import { CRM_MESSAGE_ID } from './mailer.js';
 import { tablesMissing, whoToNotify } from './notifications.js';
 import { htmlToText, kindOfMail, newTextOf, readHeaders } from './reply-text.js';
@@ -269,7 +268,6 @@ async function saveOne(client: ImapFlow, mailbox: Mailbox, mail: Incoming): Prom
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') return false;
     throw err;
   }
-  if (mail.kind === 'reply') await leadEvent('REPLIED', workspaceId, mail.contactId);
   return true;
 }
 

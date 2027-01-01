@@ -27,7 +27,6 @@ import inboundRoutes from './modules/inbound/inbound.routes.js';
 import trackingRoutes from './modules/email/tracking.routes.js';
 import leadRoutes from './modules/leads/leads.routes.js';
 import notificationRoutes from './modules/notifications/notifications.routes.js';
-import automationRoutes from './modules/automations/automations.routes.js';
 
 export function createApp() {
   const app = express();
@@ -78,7 +77,6 @@ export function createApp() {
   api.use('/email/campaigns', campaignRoutes);
   api.use('/email/attachments', attachmentRoutes);
   api.use('/leads', leadRoutes);
-  api.use('/automations', automationRoutes);
   api.use('/notifications', notificationRoutes);
   api.use(notFoundHandler);
 

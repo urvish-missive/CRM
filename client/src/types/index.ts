@@ -217,48 +217,6 @@ export interface AttentionData {
   quiet: { total: number; items: ScoredLead[] };
 }
 
-export type AutomationTrigger =
-  | 'LEAD_CREATED'
-  | 'FORM_SUBMITTED'
-  | 'OUTREACH_SENT'
-  | 'EMAIL_OPENED'
-  | 'EMAIL_CLICKED'
-  | 'REPLIED'
-  | 'LINKEDIN_CONNECTED'
-  | 'STAGE_CHANGED'
-  | 'NO_ACTIVITY';
-
-export type AutomationAction =
-  | { type: 'SET_STAGE'; stage: LifecycleStage }
-  | { type: 'FOLLOW_UP'; subject: string; days: number }
-  | { type: 'ADD_TO_CAMPAIGN'; campaignId: string }
-  | { type: 'QUEUE_LINKEDIN'; kind: LinkedInKind; /** Only in old rules: the text was a brief for the AI. */ useAi?: boolean; text: string }
-  | { type: 'ASSIGN_OWNER'; ownerId: string }
-  | { type: 'STOP_OUTREACH' };
-
-export interface AutomationInput {
-  name: string;
-  enabled: boolean;
-  trigger: AutomationTrigger;
-  conditions: { stages: LifecycleStage[]; source: string; days: number };
-  actions: AutomationAction[];
-}
-
-export interface Automation extends AutomationInput {
-  id: string;
-  createdBy: UserSummary | null;
-  stats: { done: number; skipped: number; failed: number; waiting: number; lastRunAt: string | null };
-}
-
-export interface AutomationRun {
-  id: string;
-  status: 'PENDING' | 'RUNNING' | 'DONE' | 'SKIPPED' | 'FAILED';
-  result: string | null;
-  createdAt: string;
-  automation: Option;
-  contact: { id: string; firstName: string; lastName: string | null };
-}
-
 export interface ContactInput {
   firstName: string;
   lastName?: string | null;

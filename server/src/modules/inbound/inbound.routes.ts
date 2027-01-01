@@ -5,7 +5,6 @@ import { timingSafeEqual } from 'node:crypto';
 import { prisma } from '../../lib/prisma.js';
 import { AppError } from '../../lib/errors.js';
 import { normalizeLinkedInUrl } from '../../lib/linkedin.js';
-import { leadEvent } from '../../services/automations.js';
 import { logger } from '../../lib/logger.js';
 
 /**
@@ -175,8 +174,6 @@ router.post('/forms', async (req, res) => {
     },
   });
 
-  void leadEvent('FORM_SUBMITTED', workspace.id, contactId);
-  if (created) void leadEvent('LEAD_CREATED', workspace.id, contactId);
   logger.info({ workspaceId: workspace.id, contactId, created }, 'Website form received');
   res.status(created ? 201 : 200).json({ ok: true, contactId, created });
 });

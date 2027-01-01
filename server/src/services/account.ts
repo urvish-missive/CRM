@@ -60,8 +60,6 @@ export async function deleteAccount(me: AuthUser, expectsWorkspaceDeletion: bool
         data: { status: 'PAUSED' },
       });
       await tx.senderAccount.deleteMany({ where: { workspaceId: me.workspaceId, ownerId: me.id } });
-      // A manager's rules act only on that manager's leads; without them the rules would act on everyone's.
-      if (me.role !== 'ADMIN') await tx.automation.updateMany({ where: { createdById: me.id }, data: { enabled: false } });
       // Contacts, companies, notes and campaigns stay with the team, without an owner.
       await tx.user.delete({ where: { id: me.id } });
     },

@@ -16,8 +16,6 @@ export const MERGE_FIELDS = [
   { key: 'senderName', label: 'Your name' },
 ] as const;
 
-export const CONNECT_NOTE_LIMIT = 300;
-
 /** A textarea with "insert field" chips that put {{firstName}} etc. at the cursor. */
 export function MessageEditor({
   value,

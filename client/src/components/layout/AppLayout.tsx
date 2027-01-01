@@ -11,7 +11,6 @@ import {
   Settings,
   UserCog,
   Users,
-  Zap,
 } from 'lucide-react';
 import { useAppDispatch, useAppSelector } from '@/app/hooks';
 import { loggedOut, selectCurrentUser, selectWorkspace } from '@/features/auth/authSlice';
@@ -26,7 +25,6 @@ const nav = [
   { to: '/companies', label: 'Companies', icon: Building2 },
   { to: '/email', label: 'Email campaigns', icon: Mail, end: true },
   { to: '/email/setup', label: 'Email setup', icon: Server },
-  { to: '/automations', label: 'Automations', icon: Zap },
   { to: '/team', label: 'Team', icon: UserCog },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];

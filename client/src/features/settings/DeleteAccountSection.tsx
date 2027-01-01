@@ -98,7 +98,7 @@ function Consequences({ info }: { info: AccountDeletionInfo }) {
           <li>
             {count(info.contacts, 'contact', 'contacts')} and {count(info.companies, 'company', 'companies')}, with their notes and history
           </li>
-          <li>{count(info.campaigns, 'email campaign', 'email campaigns')}, templates, automations and connected mailboxes</li>
+          <li>{count(info.campaigns, 'email campaign', 'email campaigns')}, templates and connected mailboxes</li>
         </ul>
         <p className="font-medium text-red-700">This cannot be undone.</p>
       </>

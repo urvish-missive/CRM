@@ -528,7 +528,8 @@ model Attachment {
   @@index([workspaceId])
 }
 
-/// A rule: when `trigger` happens to a lead that matches `conditions`, do `actions` (see services/automations.ts).
+/// A rule: when `trigger` happens to a lead that matches `conditions`, do `actions`.
+/// No longer used: the Automations feature was removed. The tables stay so nothing saved is lost.
 model Automation {
   id          String            @id @default(cuid())
   workspaceId String
